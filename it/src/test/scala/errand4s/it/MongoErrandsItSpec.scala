@@ -6,7 +6,7 @@ import scala.concurrent.duration.*
 
 import cats.effect.IO
 import cats.syntax.parallel.*
-import org.bson.{BsonDocument, BsonValue}
+import org.bson.{BsonDocument, BsonString, BsonValue}
 import org.scalatest.wordspec.AsyncWordSpec
 import com.mongodb.client.model.IndexOptions
 import org.scalatest.matchers.should.Matchers
@@ -17,7 +17,7 @@ import mongo4s.bson.direct.WireCodec
 import mongo4s.cats.{CatsStream, MongoClientResource}
 
 import errand4s.*
-import errand4s.mongo.{MongoErrands, MongoInstances}
+import errand4s.mongo.{MongoErrands, MongoErrandsConfig, MongoInstances}
 
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
@@ -272,6 +272,56 @@ abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends A
               second.isNew shouldBe true
           program.guarantee(database.drop)
         }
+      }
+    }
+
+    "unset the payload of a finished run and keep expiresAt on a dead one when the store is configured so" in {
+      val databaseName = s"errand4s_it_${RunIds.newId().value.take(8)}"
+      val config       = MongoErrandsConfig.default.withDeadRetention(2.days).withDropPayloadOnFinish
+      MongoClientResource.fromConnectionString[IO](mongoUrl).use { client =>
+        client.getDatabase(databaseName).flatMap { database =>
+          val bridge                           = summon[RsBridge[IO, CatsStream[IO]]]
+          val runs                             = database.underlying.getCollection(MongoErrands.DefaultRunsCollection, classOf[BsonDocument])
+          val once                             = Errand[Letter]("once").retry(Backoff.fixed(0.millis), attempts = 1)
+          def raw(id: RunId): IO[BsonDocument] = bridge.one(runs.find(new BsonDocument("_id", new BsonString(id.value))).first())
+          val program                          =
+            for
+              errands <- MongoErrands.create[IO, CatsStream[IO]](database, config)
+              done    <- errands.enqueueAuto(once(Letter("a", "done")))
+              first   <- errands.take(1, Set("once"), WorkerId("w"), 30.seconds, includeExpired = false).map(_.head)
+              _       <- errands.finish(first)
+              dead    <- errands.enqueueAuto(once(Letter("b", "dead")))
+              second  <- errands.take(1, Set("once"), WorkerId("w"), 30.seconds, includeExpired = false).map(_.head)
+              _       <- errands.fail(second, Failure(FailureKind.Permanent, "no"), None)
+              doneDoc <- raw(done.id)
+              deadDoc <- raw(dead.id)
+            yield
+              doneDoc.containsKey("payload") shouldBe false
+              doneDoc.containsKey("owner") shouldBe false
+              doneDoc.containsKey("leaseUntil") shouldBe false
+              doneDoc.getDateTime("expiresAt").getValue shouldBe doneDoc.getDateTime("finishedAt").getValue + 7.days.toMillis
+              deadDoc.containsKey("payload") shouldBe true
+              deadDoc.getDateTime("expiresAt").getValue shouldBe deadDoc.getDateTime("finishedAt").getValue + 2.days.toMillis
+          program.guarantee(database.drop)
+        }
+      }
+    }
+
+    "store a payload with the BsonDocumentCodec it has and hand it back to the handler decoded" in {
+      import MongoCodecPrioritySpec.Both
+      withStore() { (_, database, errands) =>
+        val both   = Errand[Both]("both")
+        val seen   = new AtomicBoolean(false)
+        val runner = Runner(errands).handle(both)(run => IO(seen.set(run.payload == Both("letter"))))
+        val runs   = database.underlying.getCollection(MongoErrands.DefaultRunsCollection, classOf[BsonDocument])
+        for
+          queued  <- errands.enqueueAuto(both(Both("letter")))
+          stored  <- summon[RsBridge[IO, CatsStream[IO]]].one(runs.find(new BsonDocument("_id", new BsonString(queued.id.value))).first())
+          claimed <- runner.runDue
+        yield
+          stored.getDocument("payload").getString("viaDocument").getValue shouldBe "letter"
+          claimed shouldBe 1
+          seen.get() shouldBe true
       }
     }
 
