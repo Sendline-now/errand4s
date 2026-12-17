@@ -47,6 +47,8 @@ final class ConformanceSuite[F[*], Tx, A](
       "schedules lists the stored definitions"                                  -> listSchedules(prefix),
       "statsByKind reports per-kind queues"                                     -> statsByKind(prefix),
       "retryAllDead requeues every dead run of a kind"                          -> retryAllDead(prefix),
+      "a caller-chosen id is queued once and then reports the state of its run" -> callerId(prefix),
+      "a caller-chosen id yields to the pending run that holds its key"         -> callerIdKeyHolder(prefix),
     )
     def loop(remaining: List[(String, F[Unit])], failures: List[String]): F[List[String]] =
       remaining match
@@ -67,8 +69,8 @@ final class ConformanceSuite[F[*], Tx, A](
   private def errand(name: String, attempts: Int = 3): Errand[A] =
     Errand[A](name).retry(Backoff.fixed(0.millis), attempts = attempts)
 
-  private def enqueue(errand: Errand[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = ""): F[Enqueued] =
-    errands.enqueue(errand(payload), after, key)(using F, codec, tx)
+  private def enqueue(errand: Errand[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "", id: Option[RunId] = None): F[Enqueued] =
+    errands.enqueue(errand(payload), after, key, id)(using F, codec, tx)
 
   private def take(
       name: String,
@@ -507,4 +509,43 @@ final class ConformanceSuite[F[*], Tx, A](
       _        = ensure(count == 2, s"retryAllDead returned $count")
       pending <- errands.pending(Set(name), 10)
       _        = ensure(pending.map(_.id).toSet == Set(first.id, second.id), "retryAllDead did not requeue both runs")
+    yield ()
+
+  private def callerId(prefix: String): F[Unit] =
+    val name = s"$prefix-caller-id"
+    val id   = RunId(s"$prefix-caller-id-run")
+    for
+      first     <- enqueue(errand(name), id = Some(id))
+      _          = ensure(first == Enqueued.Queued(id), s"the first enqueue by id returned $first")
+      pending   <- enqueue(errand(name), id = Some(id))
+      _          = ensure(pending == Enqueued.AlreadyQueued(id, RunState.Pending), s"a second enqueue of a pending id returned $pending")
+      claim     <- takeOne(name)
+      running   <- enqueue(errand(name), id = Some(id))
+      _          = ensure(running == Enqueued.AlreadyQueued(id, RunState.Running), s"an enqueue of a running id returned $running")
+      held      <- errands.extend(claim, lease)
+      _          = ensure(held != LeaseResult.Late, "an enqueue of a running id took the lease from its owner")
+      _         <- errands.finish(claim)
+      done      <- enqueue(errand(name), key = "after-done", id = Some(id))
+      _          = ensure(done == Enqueued.AlreadyQueued(id, RunState.Done), s"an enqueue of a finished id with a key returned $done")
+      again     <- take(name)
+      _          = ensure(again.isEmpty, s"an enqueue of a finished id queued it again: ${again.map(_.id)}")
+      inspected <- errands.inspect(id)
+      _          = ensure(inspected.exists(run => run.state == RunState.Done && run.attempts == 1), s"the finished run changed: $inspected")
+      _          = ensure(inspected.exists(_.key.isEmpty), s"an enqueue of a finished id wrote its key: $inspected")
+    yield ()
+
+  private def callerIdKeyHolder(prefix: String): F[Unit] =
+    val name  = s"$prefix-caller-id-key"
+    val held  = RunId(s"$prefix-caller-id-held")
+    val fresh = RunId(s"$prefix-caller-id-fresh")
+    for
+      holder    <- enqueue(errand(name), key = "same")
+      byId      <- enqueue(errand(name), key = "same", id = Some(held))
+      _          = ensure(byId == Enqueued.AlreadyQueued(holder.id, RunState.Pending), s"an id with a held key returned $byId")
+      missing   <- errands.inspect(held)
+      _          = ensure(missing.isEmpty, s"an id with a held key was stored: $missing")
+      created   <- enqueue(errand(name), key = "other", id = Some(fresh))
+      _          = ensure(created == Enqueued.Queued(fresh), s"a new id with a free key returned $created")
+      inspected <- errands.inspect(fresh)
+      _          = ensure(inspected.exists(_.key.contains("other")), s"the keyed run by id lost its key: $inspected")
     yield ()
