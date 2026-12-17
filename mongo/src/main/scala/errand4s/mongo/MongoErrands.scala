@@ -8,7 +8,7 @@ import scala.jdk.CollectionConverters.given
 import scala.util.control.NonFatal
 
 import org.bson.{BsonDateTime, BsonDocument, BsonInt32, BsonNull, BsonValue}
-import com.mongodb.WriteConcern
+import com.mongodb.{MongoCommandException, WriteConcern}
 import com.mongodb.client.model.{FindOneAndUpdateOptions, IndexOptions, ReturnDocument, UpdateOptions}
 import com.mongodb.client.result.{DeleteResult, UpdateResult}
 import com.mongodb.reactivestreams.client.{ClientSession, MongoCollection as RSMongoCollection}
@@ -805,15 +805,19 @@ final class MongoErrands[F[*], S[*]] private (
     )
     bridge
       .list(runsRaw.listIndexes(classOf[BsonDocument]))
-      .flatMap { existing =>
-        if existing.exists(_.getString("name").getValue == "unique_key_active") then
-          F.raiseError(IndexConflict("the collection still has the 0.1 'unique_key_active' index; drop it to use per-errand key scopes"))
-        else ensureOne(runsRaw, existing, runIndexes)
-      }
+      .flatMap(existing => F.flatMap(ensureOne(runsRaw, existing, runIndexes))(_ => dropLegacyKeyIndex(existing)))
       .flatMap { _ =>
         bridge.list(schedulesRaw.listIndexes(classOf[BsonDocument])).flatMap { existing =>
           ensureOne(schedulesRaw, existing, scheduleIndexes)
         }
+      }
+
+  private def dropLegacyKeyIndex(existing: List[BsonDocument])(using F: Effect[F]): F[Unit] =
+    if !existing.exists(_.getString("name").getValue == MongoErrands.LegacyKeyIndex) then F.unit
+    else
+      F.handleErrorWith(bridge.unit(runsRaw.dropIndex(MongoErrands.LegacyKeyIndex))) {
+        case missing: MongoCommandException if missing.getErrorCode == MongoErrands.IndexNotFound => F.unit
+        case error                                                                                => F.raiseError(error)
       }
 
   private def ensureOne(
@@ -857,6 +861,8 @@ object MongoErrands:
   val MinimumWireVersion: Int            = 17
 
   private val DuplicateKeyRetries = 10
+  private val LegacyKeyIndex      = "unique_key_active"
+  private val IndexNotFound       = 27
 
   def create[F[*], S[*]](
       database: MongoDatabase[F, S],

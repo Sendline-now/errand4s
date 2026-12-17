@@ -4,14 +4,15 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import scala.concurrent.duration.*
 
-import org.bson.BsonValue
 import cats.effect.IO
 import cats.syntax.parallel.*
-import cats.effect.testing.scalatest.AsyncIOSpec
-import org.scalatest.matchers.should.Matchers
+import org.bson.{BsonDocument, BsonValue}
 import org.scalatest.wordspec.AsyncWordSpec
+import com.mongodb.client.model.IndexOptions
+import org.scalatest.matchers.should.Matchers
+import cats.effect.testing.scalatest.AsyncIOSpec
 
-import mongo4s.{MongoClient, MongoDatabase}
+import mongo4s.{MongoClient, MongoDatabase, RsBridge}
 import mongo4s.bson.direct.WireCodec
 import mongo4s.cats.{CatsStream, MongoClientResource}
 
@@ -246,16 +247,44 @@ abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends A
       }
     }
 
+    "replace the 0.1 strict key index with the two 0.2 key indexes when the store starts" in {
+      val databaseName = s"errand4s_it_${RunIds.newId().value.take(8)}"
+      MongoClientResource.fromConnectionString[IO](mongoUrl).use { client =>
+        client.getDatabase(databaseName).flatMap { database =>
+          val bridge  = summon[RsBridge[IO, CatsStream[IO]]]
+          val runs    = database.underlying.getCollection(MongoErrands.DefaultRunsCollection, classOf[BsonDocument])
+          val strict  = BsonDocument.parse("""{state: {$in: ["pending", "running"]}, key: {$exists: true}}""")
+          val legacy  = IndexOptions().name("unique_key_active").unique(true).partialFilterExpression(strict)
+          val program =
+            for
+              _       <- bridge.unit(runs.createIndex(BsonDocument.parse("{name: 1, key: 1}"), legacy))
+              errands <- MongoErrands.create[IO, CatsStream[IO]](database)
+              again   <- MongoErrands.create[IO, CatsStream[IO]](database).attempt
+              names   <- bridge.list(runs.listIndexes(classOf[BsonDocument])).map(_.map(_.getString("name").getValue))
+              _       <- errands.enqueueAuto(letter(Letter("a", "one")), key = "feed:1")
+              claim   <- errands.take(1, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false).map(_.head)
+              second  <- errands.enqueueAuto(letter(Letter("b", "two")), key = "feed:1")
+              _       <- errands.finish(claim)
+            yield
+              again.isRight shouldBe true
+              names should contain allOf ("unique_key_pending", "unique_key_strict")
+              names should not contain "unique_key_active"
+              second.isNew shouldBe true
+          program.guarantee(database.drop)
+        }
+      }
+    }
+
     "queue one run when fifty enqueues of one id race a worker that takes it" in {
       withStore() { (_, _, errands) =>
-        val id                                    = RunId("letter:race")
-        val stop                                  = new AtomicBoolean(false)
+        val id                                         = RunId("letter:race")
+        val stop                                       = new AtomicBoolean(false)
         def takeLoop(seen: List[Long]): IO[List[Long]] =
           errands.take(1, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false).flatMap { claims =>
             val tokens = seen ++ claims.map(_.leaseToken)
             if stop.get() then IO.pure(tokens) else IO.sleep(1.milli) *> takeLoop(tokens)
           }
-        def enqueue(index: Int): IO[Enqueued]     =
+        def enqueue(index: Int): IO[Enqueued]          =
           val key = if index % 2 == 0 then "race" else ""
           errands.enqueueAuto(letter(Letter(s"to-$index", "race")), key = key, id = Some(id))
         for
