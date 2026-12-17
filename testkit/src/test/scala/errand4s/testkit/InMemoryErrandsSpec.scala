@@ -276,6 +276,34 @@ final class InMemoryErrandsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
       )(using summon[Effect[IO]], TxContext.none)
       suite.run.map(failures => failures shouldBe empty)
     }
+
+    "pass the shared conformance suite in the strict scope" in {
+      val clock   = ManualClock()
+      val errands = InMemoryErrands[IO, Any](clock, keyScope = KeyScope.PendingAndRunning)
+      val suite   = ConformanceSuite[IO, InMemoryTx[Any], String](
+        errands,
+        duration => IO(clock.advance(duration)),
+        List("payload"),
+        summon[Codec[String, Any]],
+        keyScope = KeyScope.PendingAndRunning,
+      )(using summon[Effect[IO]], TxContext.none)
+      suite.run.map(failures => failures shouldBe empty)
+    }
+
+    "pass the shared conformance suite with a short retention, deadRetention and dropPayloadOnFinish" in {
+      val clock   = ManualClock()
+      val errands = InMemoryErrands[IO, Any](clock, retention = 2.hours, deadRetention = Some(2.days), dropPayloadOnFinish = true)
+      val suite   = ConformanceSuite[IO, InMemoryTx[Any], String](
+        errands,
+        duration => IO(clock.advance(duration)),
+        List("payload"),
+        summon[Codec[String, Any]],
+        retention = 2.hours,
+        deadRetention = Some(2.days),
+        dropPayloadOnFinish = true,
+      )(using summon[Effect[IO]], TxContext.none)
+      suite.run.map(failures => failures shouldBe empty)
+    }
   }
 
   private def waitUntil(condition: IO[Boolean], attempts: Int = 200): IO[Unit] =

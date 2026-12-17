@@ -25,8 +25,8 @@ private[testkit] final case class RunRecord[E](
     lastError: Option[Failure],
     finishedAt: Option[Instant],
     expiresAt: Option[Instant],
+    retention: FiniteDuration,
     strict: Boolean = false,
-    retention: FiniteDuration = InMemoryErrands.DefaultRetention,
 ):
   def claimed(worker: String, lease: FiniteDuration, started: Instant): RunRecord[E] =
     copy(
@@ -45,6 +45,7 @@ private[testkit] final case class ScheduleRecord[E](
     rule: ScheduleRule,
     missed: Missed,
     retry: Retry,
+    retention: Option[FiniteDuration],
     nextAt: Instant,
     pendingWindow: Option[ScheduleWindow],
 )
@@ -165,6 +166,7 @@ final class InMemoryErrands[F[*], E](
                 rule = rule,
                 missed = missed,
                 retry = submission.errand.retryPolicy,
+                retention = submission.errand.retention,
                 nextAt = nextAt,
                 pendingWindow = if keepCursor then existing.get.pendingWindow else None,
               )
@@ -218,6 +220,7 @@ final class InMemoryErrands[F[*], E](
                     lastError = None,
                     finishedAt = None,
                     expiresAt = None,
+                    retention = record.retention.getOrElse(retention),
                   )
                   global.runs = global.runs.updated(occurrenceId, run)
               }
@@ -593,7 +596,7 @@ final class InMemoryErrands[F[*], E](
             dead = values.count(_.state == RunState.Dead).toLong,
             oldestReadyAge = oldest.map(instant => FiniteDuration(math.max(0L, now.toEpochMilli - instant.toEpochMilli), TimeUnit.MILLISECONDS)),
           )
-        }
+        }.filter { case (_, stats) => stats.ready + stats.running + stats.dead > 0 }
       finally global.lock.unlock()
     }
 

@@ -173,16 +173,17 @@ final class MongoErrands[F[*], S[*]] private (
                   )
                   val keep                              = cond(isNew, bool(false), sameDefinition)
                   val fields: List[(String, BsonValue)] = List(
-                    "errandName"    -> litString(submission.errand.name),
-                    "payload"       -> lit(payload),
-                    "rule"          -> lit(ruleDoc),
-                    "missed"        -> litString(missedText(missed)),
-                    "retry"         -> lit(retryDoc),
-                    "maxAttempts"   -> int(submission.errand.retryPolicy.attempts),
-                    "createdAt"     -> cond(isNew, nowExpr, field("createdAt")),
-                    "updatedAt"     -> nowExpr,
-                    "nextAt"        -> cond(keep, field("nextAt"), lit(new BsonDateTime(newNext.toEpochMilli))),
-                    "pendingWindow" -> cond(keep, field("pendingWindow"), str("$$REMOVE")),
+                    "errandName"      -> litString(submission.errand.name),
+                    "payload"         -> lit(payload),
+                    "rule"            -> lit(ruleDoc),
+                    "missed"          -> litString(missedText(missed)),
+                    "retry"           -> lit(retryDoc),
+                    "maxAttempts"     -> int(submission.errand.retryPolicy.attempts),
+                    "retentionMillis" -> submission.errand.retention.fold[BsonValue](str("$$REMOVE"))(value => long(value.toMillis)),
+                    "createdAt"       -> cond(isNew, nowExpr, field("createdAt")),
+                    "updatedAt"       -> nowExpr,
+                    "nextAt"          -> cond(keep, field("nextAt"), lit(new BsonDateTime(newNext.toEpochMilli))),
+                    "pendingWindow"   -> cond(keep, field("pendingWindow"), str("$$REMOVE")),
                   )
                   val filter                            = doc("_id" -> str(scheduleId.value))
                   val stage                             = doc("$set" -> doc(fields*))
@@ -253,16 +254,17 @@ final class MongoErrands[F[*], S[*]] private (
         F.foreach(advanced.occurrences) { instant =>
           val occurrenceId = RunIds.occurrenceId(scheduleId, instant)
           val runDoc       = doc(
-            "_id"         -> str(occurrenceId.value),
-            "name"        -> str(errandName),
-            "payload"     -> payload,
-            "state"       -> str("pending"),
-            "runAt"       -> new BsonDateTime(current.toEpochMilli),
-            "createdAt"   -> new BsonDateTime(current.toEpochMilli),
-            "attempts"    -> int(0),
-            "maxAttempts" -> int(retry.attempts),
-            "retry"       -> encodeRetry(retry),
-            "leaseToken"  -> long(0L),
+            "_id"             -> str(occurrenceId.value),
+            "name"            -> str(errandName),
+            "payload"         -> payload,
+            "state"           -> str("pending"),
+            "runAt"           -> new BsonDateTime(current.toEpochMilli),
+            "createdAt"       -> new BsonDateTime(current.toEpochMilli),
+            "attempts"        -> int(0),
+            "maxAttempts"     -> int(retry.attempts),
+            "retry"           -> encodeRetry(retry),
+            "leaseToken"      -> long(0L),
+            "retentionMillis" -> long(if document.containsKey("retentionMillis") then longValue(document, "retentionMillis") else retention.toMillis),
           )
           upsertOccurrence(occurrenceId, runDoc)
         }.flatMap { _ =>
