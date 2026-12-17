@@ -25,7 +25,7 @@ enum TimeoutAction:
   case Retry
   case Dead
 
-private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]], val observers: List[RunnerObserver[F]]):
+private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]], val observers: List[RunnerObserver[F]], val limit: Int = Int.MaxValue):
   val stopping       = new AtomicBoolean(false)
   val taking         = new AtomicBoolean(false)
   val reclaiming     = new AtomicBoolean(false)
@@ -195,24 +195,28 @@ final class Runner[F[*], E] private (
         F.guarantee(loop(state, names, worker))(F.guarantee(shutdown(state))(F.delay(registration.close(): Unit)))
       }
 
-  def runDue(using F: Effect[F]): F[Int] =
-    F.suspend {
-      val state               = new RunnerState[F, E](handlers, observers)
-      val names               = handlers.map(_.name).toSet
-      val worker              = WorkerId(s"${hostname()}:${ProcessHandle.current().pid()}:${RunIds.newId()}")
-      def waitActive: F[Unit] =
-        if state.active.isEmpty then F.unit
-        else F.flatMap(F.sleep(FiniteDuration(5, TimeUnit.MILLISECONDS)))(_ => waitActive)
-      def step: F[Int]        =
-        F.flatMap(F.delay(state.nextReclaim.set(Long.MinValue): Unit)) { _ =>
-          F.flatMap(pollOnce(state, names, worker)) { claimed =>
-            F.flatMap(waitActive) { _ =>
-              if claimed then step else F.pure(state.claimed.get())
+  def runDue(using F: Effect[F]): F[Int] = runDue(Runner.RunDueLimit)
+
+  def runDue(maxClaims: Int)(using F: Effect[F]): F[Int] =
+    if maxClaims < 1 then F.raiseError(InvalidConfiguration("maxClaims must be at least 1"))
+    else
+      F.suspend {
+        val state               = new RunnerState[F, E](handlers, observers, maxClaims)
+        val names               = handlers.map(_.name).toSet
+        val worker              = WorkerId(s"${hostname()}:${ProcessHandle.current().pid()}:${RunIds.newId()}")
+        def waitActive: F[Unit] =
+          if state.active.isEmpty then F.unit
+          else F.flatMap(F.sleep(FiniteDuration(5, TimeUnit.MILLISECONDS)))(_ => waitActive)
+        def step: F[Int]        =
+          F.flatMap(F.delay(state.nextReclaim.set(Long.MinValue): Unit)) { _ =>
+            F.flatMap(pollOnce(state, names, worker)) { claimed =>
+              F.flatMap(waitActive) { _ =>
+                if claimed && state.claimed.get() < maxClaims then step else F.pure(state.claimed.get())
+              }
             }
           }
-        }
-      step
-    }
+        F.guarantee(step)(shutdown(state))
+      }
 
   private def hostname(): String =
     try java.net.InetAddress.getLocalHost.getHostName
@@ -304,7 +308,7 @@ final class Runner[F[*], E] private (
     handlers.find(_.name == name) match
       case None          => F.pure(false)
       case Some(handler) =>
-        val free = handler.concurrent - state.activeFor(name)
+        val free = math.min(handler.concurrent - state.activeFor(name), state.limit - state.claimed.get())
         if free <= 0 then
           F.delay {
             if wasReclaiming then reclaimAgain(state)
@@ -530,6 +534,8 @@ final class Runner[F[*], E] private (
 object Runner:
   private val LongestReturn = FiniteDuration(5, TimeUnit.SECONDS)
   private val LongestError  = 1000
+
+  val RunDueLimit: Int = 10000
 
   private def truncate(message: String): String = message.take(LongestError)
 

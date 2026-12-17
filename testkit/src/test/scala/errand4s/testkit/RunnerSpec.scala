@@ -246,6 +246,44 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         error shouldBe Some(FailureKind.Decode)
         handled.get() shouldBe 1
     }
+
+    "return from runDue after maxClaims runs when a handler keeps enqueuing its own errand" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val job    = Errand[String]("again")
+      val calls  = new AtomicInteger(0)
+      val runner = Runner(store).handle(job)(_ => IO(calls.incrementAndGet()) *> store.enqueueAuto(job("next")).void)
+      for
+        _       <- store.enqueueAuto(job("first"))
+        claimed <- runner.runDue(5).timeout(10.seconds)
+        left    <- store.pending(Set("again"), 10)
+      yield
+        claimed shouldBe 5
+        calls.get() shouldBe 5
+        left.size shouldBe 1
+    }
+
+    "cancel the handlers that runDue started and return their runs when runDue is cancelled" in {
+      val store     = InMemoryErrands[IO, Any](ManualClock())
+      val job       = Errand[String]("stuck")
+      val cancelled = new AtomicInteger(0)
+      val runner    = Runner(store).handle(job)(_ => IO.never.onCancel(IO(cancelled.incrementAndGet()).void)).shutdownGrace(Duration.Zero)
+      for
+        queued  <- store.enqueueAuto(job("x"))
+        fiber   <- runner.runDue.start
+        running <- waitUntil(store.inspect(queued.id).map(_.exists(_.state == RunState.Running)), attempts = 200)
+        _       <- fiber.cancel
+        state   <- store.inspect(queued.id)
+      yield
+        running shouldBe true
+        cancelled.get() shouldBe 1
+        state.map(run => run.state -> run.attempts) shouldBe Some(RunState.Pending -> 0)
+    }
+
+    "refuse a runDue limit below one" in {
+      Runner(InMemoryErrands[IO, Any]()).handle(Errand[String]("none"))(_ => IO.unit).runDue(0).attempt.map { result =>
+        result.left.toOption.map(_.getClass) shouldBe Some(classOf[InvalidConfiguration])
+      }
+    }
   }
 
 private final class HandlerDepth(inner: Effect[IO]) extends Effect[IO]:
