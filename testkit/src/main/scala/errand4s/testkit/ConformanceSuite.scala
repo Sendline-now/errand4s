@@ -173,7 +173,8 @@ final class ConformanceSuite[F[*], Tx, A](
       second <- enqueue(errand(name), key = "same")
       _       = keyScope match
                   case KeyScope.Pending           => ensure(second != Enqueued.AlreadyQueued(first.id), "a running pending-only key blocked a fresh run")
-                  case KeyScope.PendingAndRunning => ensure(second == Enqueued.AlreadyQueued(first.id), "a strict-scope running key did not block a fresh run")
+                  case KeyScope.PendingAndRunning =>
+                    ensure(second == Enqueued.AlreadyQueued(first.id, RunState.Running), "a strict-scope running key did not block a fresh run")
       _      <- errands.finish(claim)
     yield ()
 

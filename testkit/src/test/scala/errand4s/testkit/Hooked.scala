@@ -19,11 +19,11 @@ private[errand4s] final class Hooked[F[*], Tx, E](inner: Errands[F, Tx] { type E
 
   def unitCodec: Codec[Unit, E] = inner.unitCodec
 
-  def enqueue[A](submission: Submission[A], after: FiniteDuration, key: String | Option[String])(using
+  def enqueue[A](submission: Submission[A], after: FiniteDuration, key: String | Option[String], id: Option[RunId])(using
       Effect[F],
       Codec[A, E],
       TxContext[Tx],
-  ): F[Enqueued] = inner.enqueue(submission, after, key)
+  ): F[Enqueued] = inner.enqueue(submission, after, key, id)
 
   def scheduleSubmission[A](submission: Submission[A], rule: ScheduleRule, missed: Missed, id: Option[ScheduleId])(using
       Effect[F],

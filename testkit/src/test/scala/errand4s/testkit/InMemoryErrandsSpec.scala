@@ -73,7 +73,7 @@ final class InMemoryErrandsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         first     <- errands.enqueueAuto(letter("first"), key = "k")
         taken     <- errands.take(1, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false).map(_.head)
         duplicate <- errands.enqueueAuto(letter("second"), key = "k")
-        _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id)
+        _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id, RunState.Running)
         _         <- errands.finish(taken)
         again     <- errands.enqueueAuto(letter("third"), key = "k")
         _          = again shouldBe Enqueued.Queued(again.id)

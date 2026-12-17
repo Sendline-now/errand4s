@@ -3,21 +3,24 @@
 [← back to the README](../README.md) · [all guides](README.md)
 
 `MongoErrands` implements `Errands[F, Tx]` for MongoDB. Core knows nothing about BSON or MongoDB; the
-`errand4s-mongo` module owns the drivers, the documents, the indexes and the compare-and-set operations.
+`errand4s-mongo4s` module owns the drivers, the documents, the indexes and the compare-and-set operations.
 
 ```scala
+val config = MongoErrandsConfig()
+  .withRetention(7.days)
+  .withDeadRetention(30.days)
+  .withDropPayloadOnFinish
+
 val store: MongoErrands[IO, CatsStream[IO]] =
-  MongoErrands.create[IO, CatsStream[IO]](
-    database,
-    runsCollection = "errand_runs",       // defaults
-    schedulesCollection = "errand_schedules",
-    keyScope = KeyScope.Pending,
-    retention = 7.days,
-  ).unsafeRunSync()
+  MongoErrands.create[IO, CatsStream[IO]](database, config).unsafeRunSync()
 ```
 
 `create` is effectful: it sends `hello`, checks the server version, creates the indexes and returns the store.
 `MongoErrands[F, S]` extends `Errands[F, ClientSession]`; its `Encoded` type is `org.bson.BsonValue`.
+The same settings can also be passed as named arguments to `create`. A negative `retention` or `deadRetention`
+throws `InvalidConfiguration`. `retention = 0` is accepted: TTL may remove a finished or cancelled run at its next
+pass, and `deadRetention = None` (the default) keeps dead runs forever. `withDropPayloadOnFinish` removes the
+payload from a `done` document; the id, state and timestamps remain until retention.
 
 * [Requirements](#requirements)
 * [Collections and documents](#collections-and-documents)
@@ -107,14 +110,16 @@ A schedule document:
 
 ## Payload codecs
 
-`MongoInstances.given` provides `Codec[A, BsonValue]` from any of mongo4s's codecs:
+`MongoInstances.given` provides `Codec[A, BsonValue]` from any of mongo4s's codecs, in this priority order:
 
-* `BsonDocumentCodec[A]` — a case class with `derives BsonDocumentCodec` or a medeia/zio-bson/calypso codec,
+* `BsonDocumentCodec[A]` — first: a case class with `derives BsonDocumentCodec` or a medeia/zio-bson/calypso codec,
   encoded to a document;
-* `WireCodec[A]` — mongo4s's own derived codec (`derives WireCodec`), converted through `toBsonCodec`;
-* `BsonCodec[A]` — an encoder/decoder over `BsonValue`.
+* `WireCodec[A]` — second: mongo4s's own derived codec (`derives WireCodec`), converted through `toBsonCodec`;
+* `BsonCodec[A]` — last: an encoder/decoder over `BsonValue`.
 
-Only one of these bridges should apply to a given `A` in an application. `unitCodec` is provided for `Unit`
+The priority decides how a payload is stored when more than one applies: a type with both `BsonDocumentCodec` and
+`WireCodec` is written by `BsonDocumentCodec`. Add a `BsonDocumentCodec` in the companion when that is the format
+you mean; do not rely on source-order imports. `unitCodec` is provided for `Unit`
 (digest-style errands). Encoding errors become `CodecException`; a decoding error on the worker side becomes
 `FailureKind.Decode` and the run is dead immediately — no retries. A breaking payload change therefore should
 use a new errand name (`send-letter.v2`) so an old copy does not know the name and leaves the document alone;
@@ -188,14 +193,19 @@ BSON values (no expression parsing).
 | `lease` | `{state: 1, name: 1, leaseUntil: 1, _id: 1}` | `{state: "running"}` | per-kind expired-lease reclaim scan |
 | `dead_listing` | `{state: 1, finishedAt: -1, _id: 1}` | `{state: "dead"}` | stats dead count and unfiltered newest-first listing |
 | `dead_by_name` | `{state: 1, name: 1, finishedAt: -1, _id: 1}` | `{state: "dead"}` | dead-letter listing for one errand name |
-| `expiresAt` | `{expiresAt: 1}`, `expireAfterSeconds: 0` | none | TTL delete of done/cancelled after retention |
+| `expiresAt` | `{expiresAt: 1}`, `expireAfterSeconds: 0` | none | TTL delete of done/cancelled after `retention`, and dead after `deadRetention` when set |
 | `unique_key_pending` | `{name: 1, key: 1}` unique | `{state: "pending", key: {$exists: true}}` | default key scope |
 | `unique_key_active` | `{name: 1, key: 1}` unique | `{state: {$in: ["pending", "running"]}, key: {$exists: true}}` | strict key scope; created instead of the previous one |
 | `by_key` | `{name: 1, key: 1, createdAt: -1, _id: -1}` | `{key: {$exists: true}}` | `findByKey`; it holds finished runs with a key too, until the TTL removes them |
 | `nextAt` (schedules) | `{nextAt: 1}` | none | due schedules |
 | `_id_` | built in | | by-id operations |
 
-Only one of the two unique key indexes is created, depending on `keyScope`. The indexes of the queue contain only live work, so completed history does not slow it. TTL is asynchronous (the monitor runs about once a minute);
+Both `unique_key_pending` and `unique_key_strict` are created. The first enforces pending-only keys; the second
+uses the separate `strictKey` field that only a run with `KeyScope.PendingAndRunning` writes, so one errand can
+be strict while others in the same collection keep pending-only keys. The global `keyScope` is the default for
+errands without `.withKeyScope(...)`. Collections from 0.1 still carrying `unique_key_active` must drop that
+index first; startup reports `IndexConflict` instead of silently keeping the old semantics. The indexes of the
+queue contain only live work, so completed history does not slow it. TTL is asynchronous (the monitor runs about once a minute);
 correctness never depends on TTL having run because the partial indexes exclude completed runs anyway. Dead
 documents have no `expiresAt` and stay.
 

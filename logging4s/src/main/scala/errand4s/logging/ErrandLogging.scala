@@ -12,20 +12,21 @@ final case class ErrandLogRecord(
     maxAttempts: Int,
     durationMs: Long = 0L,
     outcome: String = "",
+    errorClass: String = "",
 ) derives Loggable
 
 final class ErrandLogging[F[*]](logger: Logging[F]):
   def claimed(errand: String, runId: String, attempt: Int, maxAttempts: Int): F[Unit] =
-    logger.info("errand claimed", ErrandLogRecord("claimed", errand, runId, attempt, maxAttempts))
+    logger.debug("errand claimed", ErrandLogRecord("claimed", errand, runId, attempt, maxAttempts))
 
   def done(errand: String, runId: String, attempt: Int, maxAttempts: Int, durationMs: Long): F[Unit] =
     logger.info("errand done", ErrandLogRecord("done", errand, runId, attempt, maxAttempts, durationMs, "ok"))
 
-  def retry(errand: String, runId: String, attempt: Int, maxAttempts: Int, durationMs: Long): F[Unit] =
-    logger.info("errand retry", ErrandLogRecord("retry", errand, runId, attempt, maxAttempts, durationMs, "retry"))
+  def retry(errand: String, runId: String, attempt: Int, maxAttempts: Int, durationMs: Long, errorClass: String = ""): F[Unit] =
+    logger.info("errand retry", ErrandLogRecord("retry", errand, runId, attempt, maxAttempts, durationMs, "retry", errorClass))
 
-  def dead(errand: String, runId: String, attempt: Int, maxAttempts: Int, durationMs: Long, outcome: String = "dead"): F[Unit] =
-    logger.warn("errand dead", ErrandLogRecord("dead", errand, runId, attempt, maxAttempts, durationMs, outcome))
+  def dead(errand: String, runId: String, attempt: Int, maxAttempts: Int, durationMs: Long, outcome: String = "dead", errorClass: String = ""): F[Unit] =
+    logger.warn("errand dead", ErrandLogRecord("dead", errand, runId, attempt, maxAttempts, durationMs, outcome, errorClass))
 
   def leaseLost(errand: String, runId: String, attempt: Int, maxAttempts: Int): F[Unit] =
     logger.warn("errand lease lost", ErrandLogRecord("lease-lost", errand, runId, attempt, maxAttempts))
@@ -45,21 +46,21 @@ final class ErrandLogging[F[*]](logger: Logging[F]):
 
   def observer: RunnerObserver[F] = new RunnerObserver[F]:
     def onEvent(event: RunnerEvent): F[Unit] = event match
-      case RunnerEvent.Claimed(name, runId, attempt, maxAttempts)                =>
+      case RunnerEvent.Claimed(name, runId, attempt, maxAttempts)                            =>
         claimed(name, runId.value, attempt, maxAttempts)
-      case RunnerEvent.Done(name, runId, attempt, maxAttempts, duration)         =>
+      case RunnerEvent.Done(name, runId, attempt, maxAttempts, duration)                     =>
         done(name, runId.value, attempt, maxAttempts, duration.toMillis)
-      case RunnerEvent.Retried(name, runId, attempt, maxAttempts, duration, _)   =>
-        retry(name, runId.value, attempt, maxAttempts, duration.toMillis)
-      case RunnerEvent.Dead(name, runId, attempt, maxAttempts, duration, reason) =>
-        dead(name, runId.value, attempt, maxAttempts, duration.toMillis, reason.toString.toLowerCase)
-      case RunnerEvent.LeaseLost(name, runId, attempt, maxAttempts)              =>
+      case RunnerEvent.Retried(name, runId, attempt, maxAttempts, duration, _, errorClass)   =>
+        retry(name, runId.value, attempt, maxAttempts, duration.toMillis, errorClass)
+      case RunnerEvent.Dead(name, runId, attempt, maxAttempts, duration, reason, errorClass) =>
+        dead(name, runId.value, attempt, maxAttempts, duration.toMillis, reason.toString.toLowerCase, errorClass)
+      case RunnerEvent.LeaseLost(name, runId, attempt, maxAttempts)                          =>
         leaseLost(name, runId.value, attempt, maxAttempts)
-      case RunnerEvent.Returned(name, runId, attempt, maxAttempts)               =>
+      case RunnerEvent.Returned(name, runId, attempt, maxAttempts)                           =>
         shutdownReturned(name, runId.value, attempt, maxAttempts)
-      case RunnerEvent.Abandoned(count)                                          =>
+      case RunnerEvent.Abandoned(count)                                                      =>
         abandoned(count)
-      case RunnerEvent.PollFailed(error)                                         =>
+      case RunnerEvent.PollFailed(error)                                                     =>
         pollFailed(error)
 
 object ErrandLogging:

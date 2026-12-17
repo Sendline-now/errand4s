@@ -62,9 +62,9 @@ final class ErrandMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         metrics <- ErrandMetrics.create[IO]
         observer = metrics.observer
         _       <- observer.onEvent(RunnerEvent.Claimed("letter", RunId("id"), 1, 3))
-        _       <- observer.onEvent(RunnerEvent.Retried("letter", RunId("id"), 1, 3, 5.millis, 1.second))
+        _       <- observer.onEvent(RunnerEvent.Retried("letter", RunId("id"), 1, 3, 5.millis, 1.second, "java.lang.RuntimeException"))
         _       <- observer.onEvent(RunnerEvent.Done("letter", RunId("id"), 2, 3, 7.millis))
-        _       <- observer.onEvent(RunnerEvent.Dead("letter", RunId("id"), 2, 3, 9.millis, errand4s.FailureKind.Handler))
+        _       <- observer.onEvent(RunnerEvent.Dead("letter", RunId("id"), 2, 3, 9.millis, errand4s.FailureKind.Handler, "java.lang.RuntimeException"))
         _       <- observer.onEvent(RunnerEvent.LeaseLost("letter", RunId("id"), 2, 3))
       yield
         testkit.value(ErrandMetricDefinitions.attempts) shouldBe Some(1.0)
@@ -72,5 +72,19 @@ final class ErrandMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         testkit.value(ErrandMetricDefinitions.runs) shouldBe Some(2.0)
         testkit.value(ErrandMetricDefinitions.leaseLosses) shouldBe Some(1.0)
         testkit.histogram(ErrandMetricDefinitions.runDuration).map(_.count) shouldBe Some(2L)
+    }
+
+    "keep a bounded label per registered errand" in {
+      val testkit       = MetricsTestkit()
+      given Metrics[IO] = testkit.metrics[IO]
+      for
+        metrics <- ErrandMetrics.create[IO](List("letter", "account-pass"))
+        _       <- metrics.recordAttempt("letter")
+        _       <- metrics.recordRun("account-pass", 250.millis)
+        _       <- metrics.recordAttempt("not-registered")
+      yield
+        testkit.value(metrics.attempts.definition, ErrandLabel("letter")) shouldBe Some(1.0)
+        testkit.value(metrics.attempts.definition, ErrandLabel("account-pass")) shouldBe Some(0.0)
+        testkit.histogram(metrics.runDuration.definition, ErrandLabel("account-pass")).map(_.count) shouldBe Some(1L)
     }
   }
