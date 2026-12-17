@@ -84,18 +84,12 @@ final class Runner[F[*], E] private (
   ): Runner[F, E] =
     if errand.name.trim.isEmpty then throw InvalidConfiguration("errand name must not be empty")
     if concurrent < 1 then throw InvalidConfiguration("concurrent must be at least 1")
-    def optionOf(value: FiniteDuration | Option[FiniteDuration]): Option[FiniteDuration] =
-      value match
-        case duration: FiniteDuration         => if duration.toMillis == 0 then None else Some(duration)
-        case explicit: Option[FiniteDuration] => explicit
-    val effTimeout                                                                       = optionOf(timeout)
-    val effLease                                                                         = optionOf(lease)
-    if effTimeout.exists(_.toMillis < 0) then throw InvalidConfiguration("handler timeout must not be negative")
-    if effLease.exists(_.toMillis < 0) then throw InvalidConfiguration("handler lease must not be negative")
+    val effTimeout   = Runner.handlerSetting(timeout, "timeout")
+    val effLease     = Runner.handlerSetting(lease, "lease")
     if handlers.exists(_.name == errand.name) then throw DuplicateHandler(errand.name)
-    val requested                                                                        = concurrent
-    val deadCallback                                                                     = onDead
-    val bound                                                                            = new Handler[F, E]:
+    val requested    = concurrent
+    val deadCallback = onDead
+    val bound        = new Handler[F, E]:
       val name: String                                         = errand.name
       val concurrent: Int                                      = requested
       val timeout: Option[FiniteDuration]                      = effTimeout
@@ -139,12 +133,13 @@ final class Runner[F[*], E] private (
       F: Effect[F],
       codec: Codec[A, E],
   ): Runner[F, E] =
-    handle(
-      errand,
-      concurrent = options.concurrent,
-      timeout = options.timeout.getOrElse(Duration.Zero),
-      lease = options.lease.getOrElse(Duration.Zero),
-    )(body)
+    handle(errand, options.concurrent, options.timeout, options.lease)(body)
+
+  def handleWith[A](errand: Errand[A], options: HandlerOptions, onDead: (Run[A], Failure) => F[Unit])(body: Run[A] => F[Unit])(using
+      F: Effect[F],
+      codec: Codec[A, E],
+  ): Runner[F, E] =
+    handle(errand, options.concurrent, options.timeout, options.lease, Some(onDead))(body)
 
   def pollEvery(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis > 0, "pollEvery must be positive")
@@ -537,6 +532,12 @@ object Runner:
   private val LongestError  = 1000
 
   private def truncate(message: String): String = message.take(LongestError)
+
+  private def handlerSetting(value: FiniteDuration | Option[FiniteDuration], setting: String): Option[FiniteDuration] =
+    val chosen = value match
+      case duration: FiniteDuration         => Option.when(duration != Duration.Zero)(duration)
+      case explicit: Option[FiniteDuration] => explicit
+    chosen.map(HandlerOptions.checked(_, setting))
 
   private def undecodable(error: Throwable): Failure =
     Failure(FailureKind.Decode, truncate(Option(error.getMessage).getOrElse(error.getClass.getName)))
