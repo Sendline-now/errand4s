@@ -63,9 +63,9 @@ Add a runtime module and the Mongo store. This example uses `cats-effect`:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"  % "0.2.0",
+  "now.sendline" %% "errand4s-cats"    % "0.2.0",
   "now.sendline" %% "errand4s-mongo4s" % "0.2.0",
-  "now.sendline" %% "mongo4s-cats"   % "7.1.0", // the MongoDB client for the same runtime
+  "now.sendline" %% "mongo4s-cats"     % "7.1.0", // the MongoDB client for the same runtime
 )
 ```
 
