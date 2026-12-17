@@ -113,7 +113,10 @@ final class Runner[F[*], E] private (
         deadCallback match
           case None         => F.unit
           case Some(notify) =>
-            codec.decode(claim.payload) match
+            val decoded =
+              try codec.decode(claim.payload)
+              catch case NonFatal(error) => Left(CodecException(Option(error.getMessage).getOrElse(error.getClass.getName), error))
+            decoded match
               case Left(_)        => F.unit
               case Right(payload) =>
                 val run = Run(claim.id, claim.name, payload, claim.attempt, claim.maxAttempts, claim.enqueuedAt, claim.startedAt)
@@ -348,7 +351,7 @@ final class Runner[F[*], E] private (
   private def runClaim(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], inFlight: InFlight[F, E])(using
       F: Effect[F]
   ): F[Unit] =
-    F.guarantee(runClaimBody(state, handler, claim, inFlight))(F.delay(state.done(inFlight): Unit))
+    F.guarantee(F.suspend(runClaimBody(state, handler, claim, inFlight)))(F.delay(state.done(inFlight): Unit))
 
   private def runClaimBody(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], inFlight: InFlight[F, E])(using
       F: Effect[F]
@@ -476,7 +479,7 @@ final class Runner[F[*], E] private (
       case Some(delay) => RunnerEvent.Retried(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, delay, errorClass)
       case None        => RunnerEvent.Dead(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, failure.kind, errorClass)
     val leaseDuration      = handler.lease.getOrElse(lease)
-    val afterAccepted      = if retryIn.isEmpty then handler.onDead(claim, failure) else F.unit
+    val afterAccepted      = if retryIn.isEmpty then F.suspend(handler.onDead(claim, failure)) else F.unit
     persistAndRecord(state, claim, errands.fail(claim, failure, retryIn), event, leaseDuration, afterAccepted)
 
   private def notify(state: RunnerState[F, E], event: RunnerEvent)(using F: Effect[F]): F[Unit] =
