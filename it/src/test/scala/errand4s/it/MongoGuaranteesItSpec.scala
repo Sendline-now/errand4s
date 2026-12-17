@@ -64,6 +64,28 @@ final class MongoGuaranteesItSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
       }
     }
 
+    "keep a run enqueued again by its id from being taken until the commit, as a keyed one" in {
+      withStore(MongoServer.replicaSet) { (client, _, errands) =>
+        val taken = AtomicBoolean(false)
+        val id    = RunId("letter:in-transaction")
+        for
+          first            <- errands.enqueueAuto(letter(Letter("a", "one")), id = id)
+          (joined, taking) <- client.withTransaction {
+                                for
+                                  joined <- errands.enqueue(letter(Letter("a", "two")), id = id)
+                                  taking <- errands.take(1, Set("letter"), WorkerId("w"), 30.seconds, includeExpired = false).guarantee(IO(taken.set(true))).start
+                                  _      <- IO.sleep(500.millis)
+                                  _       = taken.get shouldBe false
+                                yield (joined, taking)
+                              }
+          claims           <- taking.joinWithNever
+        yield
+          first shouldBe Enqueued.Queued(id)
+          joined shouldBe Enqueued.AlreadyQueued(id)
+          claims.map(_.id) shouldBe List(id)
+      }
+    }
+
     "not wake the Runners of this process before the commit" in {
       withStore(MongoServer.replicaSet) { (client, _, errands) =>
         val woken        = AtomicInteger(0)

@@ -68,91 +68,83 @@ final class MongoErrands[F[*], S[*]] private (
         codec.encode(submission.payload) match
           case Left(error)    => F.raiseError(error)
           case Right(payload) =>
-            val keyValue                              = normalized(key)
-            val newId                                 = id.getOrElse(RunIds.newId())
-            val retryDoc                              = encodeRetry(submission.errand.retryPolicy)
-            val strict                                = submission.errand.effectiveKeyScope(keyScope) == KeyScope.PendingAndRunning
-            val baseFields: List[(String, BsonValue)] = List(
-              "name"            -> litString(submission.errand.name),
-              "payload"         -> lit(payload),
-              "state"           -> litString("pending"),
-              "runAt"           -> add(nowExpr, long(after.toMillis)),
-              "createdAt"       -> nowExpr,
-              "attempts"        -> int(0),
-              "maxAttempts"     -> int(submission.errand.retryPolicy.attempts),
-              "retry"           -> lit(retryDoc),
-              "leaseToken"      -> long(0L),
-              "retentionMillis" -> long(submission.errand.retention.getOrElse(retention).toMillis),
-            ) ++ keyValue.map(value => "key" -> litString(value)).toList ++
-              (if strict then keyValue.map(value => "strictKey" -> litString(value)).toList else Nil)
+            val keyValue = normalized(key)
+            val runId    = id.getOrElse(RunIds.newId())
+            val nonce    = RunIds.newId().value
+            val strict   = submission.errand.effectiveKeyScope(keyScope) == KeyScope.PendingAndRunning
+            val inserted = List(doc("$set" -> doc(enqueueFields(submission, payload, runId, keyValue.filter(_ => strict), keyValue, after, nonce)*)))
+            val counted  = List(doc("$set" -> doc(enqueuesField)))
+            val byId     = doc("_id" -> str(runId.value))
 
-            val existingById: F[Option[Enqueued]] = id match
-              case None        => F.pure(None)
-              case Some(value) =>
-                findRun(session, doc("_id" -> str(value.value))).map(_.map { document =>
-                  Enqueued.AlreadyQueued(value, decodeRunState(document.getString("state").getValue))
-                })
-            F.flatMap(existingById) {
-              case Some(existing) => F.pure(existing)
-              case None           =>
-                keyValue match
-                  case None          =>
-                    val filter   = doc("_id" -> str(newId.value))
-                    val setStage = doc("$set" -> doc(baseFields*))
-                    val options  = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER).upsert(true)
-                    findByUpdate(session, filter, List(setStage), options).flatMap {
-                      case Some(document) => F.pure(Enqueued.Queued(idOf(document).map(RunId(_)).getOrElse(newId)))
-                      case None           => F.raiseError(IllegalStateException("the enqueue upsert returned no document"))
-                    }
-                  case Some(keyText) =>
-                    val states                                                       = if strict then List("pending", "running") else List("pending")
-                    val filter                                                       = doc(
-                      "name"  -> str(submission.errand.name),
-                      "key"   -> str(keyText),
-                      "state" -> inStrings(states),
-                    )
-                    val isNew                                                        = isMissing("createdAt")
-                    def choose(fieldName: String, newValue: BsonValue): BsonDocument =
-                      cond(isNew, newValue, field(fieldName))
-                    val setFields: List[(String, BsonValue)]                         = List(
-                      "_id"             -> choose("_id", litString(newId.value)),
-                      "name"            -> choose("name", litString(submission.errand.name)),
-                      "key"             -> choose("key", litString(keyText)),
-                      "payload"         -> choose("payload", lit(payload)),
-                      "state"           -> choose("state", litString("pending")),
-                      "runAt"           -> choose("runAt", add(nowExpr, long(after.toMillis))),
-                      "createdAt"       -> choose("createdAt", nowExpr),
-                      "attempts"        -> choose("attempts", int(0)),
-                      "maxAttempts"     -> choose("maxAttempts", int(submission.errand.retryPolicy.attempts)),
-                      "retry"           -> choose("retry", lit(retryDoc)),
-                      "leaseToken"      -> choose("leaseToken", long(0L)),
-                      "retentionMillis" -> choose("retentionMillis", long(submission.errand.retention.getOrElse(retention).toMillis)),
-                      "enqueues"        -> add(doc("$ifNull" -> arr(field("enqueues"), long(0L))), long(1L)),
-                    ) ++ (if strict then List("strictKey" -> choose("strictKey", litString(keyText))) else Nil)
-                    val setStage                                                     = doc("$set" -> doc(setFields*))
-                    val options                                                      = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER).upsert(true)
-                    def attempt(remaining: Int): F[Enqueued]                         =
-                      F.handleErrorWith(
-                        findByUpdate(session, filter, List(setStage), options).flatMap {
-                          case Some(document) =>
-                            val returnedId = idOf(document).map(RunId(_)).getOrElse(newId)
-                            F.pure(
-                              if returnedId == newId then Enqueued.Queued(newId)
-                              else Enqueued.AlreadyQueued(returnedId, decodeRunState(document.getString("state").getValue))
-                            )
-                          case None           =>
-                            F.raiseError(IllegalStateException("the enqueue upsert returned no document"))
-                        }
-                      ) { error =>
-                        if session.isEmpty && isDuplicate(error) && remaining > 0 then attempt(remaining - 1)
-                        else F.raiseError(error)
-                      }
-                    attempt(MongoErrands.DuplicateKeyRetries)
-            }
+            def upsert(filter: BsonDocument): F[Enqueued] =
+              F.flatMap(enqueueWrite(session, filter, inserted, upsert = true, nonce)) {
+                case Some(enqueued) => F.pure(enqueued)
+                case None           => F.raiseError(IllegalStateException("the enqueue upsert returned no document"))
+              }
+
+            def once: F[Enqueued] = keyValue match
+              case None          => upsert(byId)
+              case Some(keyText) =>
+                val states = if strict then List("pending", "running") else List("pending")
+                val byKey  = doc("name" -> str(submission.errand.name), "key" -> str(keyText), "state" -> inStrings(states))
+                if id.isEmpty then upsert(byKey)
+                else
+                  F.flatMap(enqueueWrite(session, byId, counted, upsert = false, nonce)) {
+                    case Some(existing) => F.pure(existing)
+                    case None           => upsert(byKey)
+                  }
+
+            def attempt(remaining: Int): F[Enqueued] =
+              F.handleErrorWith(once) { error =>
+                if session.isEmpty && isDuplicate(error) && remaining > 0 then attempt(remaining - 1)
+                else F.raiseError(error)
+              }
+
+            attempt(MongoErrands.DuplicateKeyRetries)
       }) { enqueued =>
         if tx.transaction.isEmpty then LocalWakeup.signal(this)
         enqueued
       }
+
+  private val enqueuesField: (String, BsonValue) = "enqueues" -> add(doc("$ifNull" -> arr(field("enqueues"), long(0L))), long(1L))
+
+  private def enqueueWrite(session: Option[ClientSession], filter: BsonDocument, pipeline: List[BsonDocument], upsert: Boolean, nonce: String)(using
+      F: Effect[F]
+  ): F[Option[Enqueued]] =
+    val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER).upsert(upsert)
+    F.map(findByUpdate(session, filter, pipeline, options))(_.map { document =>
+      val runId = RunId(idOf(document).getOrElse(throw IllegalStateException("a run document has no _id")))
+      if document.get("nonce") == str(nonce) then Enqueued.Queued(runId)
+      else Enqueued.AlreadyQueued(runId, decodeRunState(document.getString("state").getValue))
+    })
+
+  private def enqueueFields[A](
+      submission: Submission[A],
+      payload: BsonValue,
+      runId: RunId,
+      strictKey: Option[String],
+      key: Option[String],
+      after: FiniteDuration,
+      nonce: String,
+  ): List[(String, BsonValue)] =
+    val isNew                                                        = isMissing("createdAt")
+    def choose(fieldName: String, newValue: BsonValue): BsonDocument = cond(isNew, newValue, field(fieldName))
+    List(
+      "_id"             -> choose("_id", litString(runId.value)),
+      "name"            -> choose("name", litString(submission.errand.name)),
+      "payload"         -> choose("payload", lit(payload)),
+      "state"           -> choose("state", litString("pending")),
+      "runAt"           -> choose("runAt", add(nowExpr, long(after.toMillis))),
+      "createdAt"       -> choose("createdAt", nowExpr),
+      "attempts"        -> choose("attempts", int(0)),
+      "maxAttempts"     -> choose("maxAttempts", int(submission.errand.retryPolicy.attempts)),
+      "retry"           -> choose("retry", lit(encodeRetry(submission.errand.retryPolicy))),
+      "leaseToken"      -> choose("leaseToken", long(0L)),
+      "retentionMillis" -> choose("retentionMillis", long(submission.errand.retention.getOrElse(retention).toMillis)),
+      "nonce"           -> choose("nonce", litString(nonce)),
+      enqueuesField,
+    ) ++ key.map(value => "key" -> choose("key", litString(value))).toList ++
+      strictKey.map(value => "strictKey" -> choose("strictKey", litString(value))).toList
 
   def scheduleSubmission[A](submission: Submission[A], rule: ScheduleRule, missed: Missed, id: Option[ScheduleId])(using
       F: Effect[F],
@@ -684,13 +676,6 @@ final class MongoErrands[F[*], S[*]] private (
       session match
         case Some(value) => runsRaw.findOneAndUpdate(value, filter, pipeline.asJava, options)
         case None        => runsRaw.findOneAndUpdate(filter, pipeline.asJava, options)
-    }
-
-  private def findRun(session: Option[ClientSession], filter: BsonDocument): F[Option[BsonDocument]] =
-    bridge.option {
-      session match
-        case Some(value) => runsRaw.find(value, filter, classOf[BsonDocument]).first()
-        case None        => runsRaw.find(filter, classOf[BsonDocument]).first()
     }
 
   private def findByUpdateSchedules(

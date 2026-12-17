@@ -1,11 +1,12 @@
 package errand4s.it
 
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import scala.concurrent.duration.*
 
 import org.bson.BsonValue
 import cats.effect.IO
+import cats.syntax.parallel.*
 import cats.effect.testing.scalatest.AsyncIOSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
@@ -242,6 +243,33 @@ abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends A
             }
             .guaranteeCase(_ => database.drop)
         }
+      }
+    }
+
+    "queue one run when fifty enqueues of one id race a worker that takes it" in {
+      withStore() { (_, _, errands) =>
+        val id                                    = RunId("letter:race")
+        val stop                                  = new AtomicBoolean(false)
+        def takeLoop(seen: List[Long]): IO[List[Long]] =
+          errands.take(1, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false).flatMap { claims =>
+            val tokens = seen ++ claims.map(_.leaseToken)
+            if stop.get() then IO.pure(tokens) else IO.sleep(1.milli) *> takeLoop(tokens)
+          }
+        def enqueue(index: Int): IO[Enqueued]     =
+          val key = if index % 2 == 0 then "race" else ""
+          errands.enqueueAuto(letter(Letter(s"to-$index", "race")), key = key, id = Some(id))
+        for
+          taker   <- takeLoop(Nil).start
+          results <- (1 to 50).toList.parTraverse(enqueue)
+          _       <- IO.sleep(50.millis) *> IO(stop.set(true))
+          tokens  <- taker.joinWithNever
+          stored  <- errands.inspect(id)
+        yield
+          results.count(_.isNew) shouldBe 1
+          results.map(_.id).distinct shouldBe List(id)
+          tokens shouldBe List(1L)
+          stored.map(_.attempts) shouldBe Some(1)
+          stored.map(_.state) shouldBe Some(RunState.Running)
       }
     }
   }
