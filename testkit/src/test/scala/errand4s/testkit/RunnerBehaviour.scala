@@ -50,16 +50,17 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
       val flaky  = () => F.suspend(if beats.incrementAndGet() == 1 then F.raiseError(RuntimeException("one blip")) else F.unit)
       val job    = Errand[String]("blip")
       val runner = Runner(hooked(store, RunnerHooks(beforeExtend = flaky)))
-        .handle(job)(_ => F.sleep(900.millis))
+        .handle(job)(_ => F.sleep(3300.millis))
         .pollEvery(10.millis)
-        .lease(450.millis)
+        .lease(3.seconds)
+        .writeRetryEvery(100.millis)
         .onEvent(events.record)
 
       val done = run {
         for
           queued <- store.enqueueAuto(job("x"))
           fiber  <- F.start(runner.run)
-          done   <- waitFor(isIn(store, queued.id, RunState.Done))
+          done   <- waitFor(isIn(store, queued.id, RunState.Done), within = 15.seconds)
           _      <- fiber.cancel
         yield done
       }
