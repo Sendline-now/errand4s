@@ -220,6 +220,32 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         polled shouldBe true
         depth should be < 20
     }
+
+    "keep the slot when a codec throws and onDead is set, so the next run is still handled" in {
+      val store   = InMemoryErrands[IO, Any](ManualClock())
+      val handled = new AtomicInteger(0)
+      val job     = Errand[String]("throwing-codec").retry(Backoff.fixed(0.millis), attempts = 1)
+      val broken  = Codec[String, Any](
+        value => Right(value),
+        encoded => if encoded == "bad" then throw IllegalStateException("broken codec") else Right(encoded.asInstanceOf[String]),
+      )
+      val runner  = Runner(store)
+        .handle(job, concurrent = 1, onDead = Some((_, _) => IO.unit))(_ => IO(handled.incrementAndGet(): Unit))(using summon[Effect[IO]], broken)
+        .pollEvery(10.millis)
+      for
+        fiber <- runner.run.start
+        bad   <- store.enqueueAuto(job("bad"))
+        dead  <- waitUntil(store.inspect(bad.id).map(_.exists(_.state == RunState.Dead)), attempts = 300)
+        good  <- store.enqueueAuto(job("good"))
+        done  <- waitUntil(store.inspect(good.id).map(_.exists(_.state == RunState.Done)), attempts = 300)
+        error <- store.inspect(bad.id).map(_.flatMap(_.lastError).map(_.kind))
+        _     <- fiber.cancel
+      yield
+        dead shouldBe true
+        done shouldBe true
+        error shouldBe Some(FailureKind.Decode)
+        handled.get() shouldBe 1
+    }
   }
 
 private final class HandlerDepth(inner: Effect[IO]) extends Effect[IO]:
