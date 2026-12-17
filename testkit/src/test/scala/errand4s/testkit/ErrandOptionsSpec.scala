@@ -14,14 +14,14 @@ import errand4s.*
 import errand4s.runtime.cats.CatsInstances.given
 import errand4s.testkit.InMemoryInstances.given
 
-final class ImprovementsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
+final class ErrandOptionsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
   private def waitUntil(condition: IO[Boolean], attempts: Int = 200): IO[Boolean] =
     condition.flatMap {
       case true  => IO.pure(true)
       case false => if attempts <= 0 then IO.pure(false) else IO.sleep(10.millis) *> waitUntil(condition, attempts - 1)
     }
 
-  "Improvements" should {
+  "Errand and store options" should {
     "let the caller choose an id and report the state of an existing run" in {
       val store = InMemoryErrands[IO, Any](ManualClock())
       val job   = Errand[String]("fixed-id").retry(Backoff.fixed(0.millis), attempts = 1)
