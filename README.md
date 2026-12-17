@@ -270,12 +270,12 @@ flowchart LR
         E["Errand[A] · Submission[A] · Run[A]"]
         R["Runner · Backoff · Cron/Every · Errands[F, Tx]"]
     end
-    mongo["errand4s-mongo<br/>MongoErrands[F, S]"] -->|given Codec, TxContext| core
+    mongo["errand4s-mongo<br/>MongoErrands[F, S]"] -->|"given Codec, TxContext"| core
     mongo --> mongo4s["mongo4s-core + driver"]
-    RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|given Effect[F]| core
-    RT -->|given mongo4s Effect, RsBridge| mongo
-    TK["errand4s-testkit"] -->|in-memory Errands| core
-    INT["metrics4s · grafana · logging4s"] -->|optional integrations| core
+    RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|"given Effect[F]"| core
+    RT -->|"given mongo4s Effect, RsBridge"| mongo
+    TK["errand4s-testkit"] -->|"in-memory Errands"| core
+    INT["metrics4s · grafana · logging4s"] -->|"optional integrations"| core
 ```
 
 **Scala.** Every module is built with the same Scala version, `3.9`, and is usable from newer compilers. `it`
