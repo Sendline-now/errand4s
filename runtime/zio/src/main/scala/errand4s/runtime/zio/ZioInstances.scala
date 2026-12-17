@@ -1,4 +1,4 @@
-package errand4s.zio
+package errand4s.runtime.zio
 
 import java.util.concurrent.{CancellationException, TimeUnit}
 

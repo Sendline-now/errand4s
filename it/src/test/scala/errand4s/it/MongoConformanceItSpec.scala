@@ -15,9 +15,9 @@ import errand4s.*
 import errand4s.testkit.ConformanceSuite
 import errand4s.mongo.MongoErrands
 
-import errand4s.cats.CatsInstances.given
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 
 abstract class MongoConformanceItSpec(server: String, mongoUrl: => String) extends AsyncWordSpec, AsyncIOSpec, Matchers:
   private def runSuite(keyScope: KeyScope): IO[List[String]] =

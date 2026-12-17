@@ -2,7 +2,7 @@ package errand4s.grafana
 
 import metrics4s.grafana.{Dashboard, Panel, Pods, Row, ServiceFilter, Stat, Stats}
 
-import errand4s.metrics4s.ErrandMetricDefinitions
+import errand4s.metrics.ErrandMetricDefinitions
 
 object ErrandDashboard:
   val dashboard: Dashboard =

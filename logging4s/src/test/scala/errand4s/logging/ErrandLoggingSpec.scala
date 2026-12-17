@@ -1,4 +1,4 @@
-package errand4s.logging4s
+package errand4s.logging
 
 import java.util.concurrent.atomic.AtomicReference
 

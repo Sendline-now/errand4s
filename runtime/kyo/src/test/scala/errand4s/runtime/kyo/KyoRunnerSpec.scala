@@ -1,11 +1,11 @@
-package errand4s.kyo
+package errand4s.runtime.kyo
 
 import kyo.{AllowUnsafe, Async, Duration, KyoApp, Sync}
 
 import errand4s.Effect
 import errand4s.testkit.RunnerBehaviour
 
-import errand4s.kyo.KyoInstances.given
+import errand4s.runtime.kyo.KyoInstances.given
 
 final class KyoRunnerSpec extends RunnerBehaviour[KIO]("Kyo"):
   private given AllowUnsafe = AllowUnsafe.embrace.danger

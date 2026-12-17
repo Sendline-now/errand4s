@@ -1,4 +1,4 @@
-package errand4s.metrics4s
+package errand4s.metrics
 
 import scala.concurrent.duration.*
 
@@ -14,7 +14,7 @@ import errand4s.Errand
 import errand4s.{RunId, RunnerEvent}
 import errand4s.testkit.{InMemoryErrands, InMemoryTx, ManualClock}
 
-import errand4s.cats.CatsInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 import metrics4s.runtime.cats.CatsInstances.given
 import errand4s.testkit.InMemoryInstances.given
 

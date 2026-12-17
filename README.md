@@ -86,9 +86,9 @@ import mongo4s.cats.{CatsStream, MongoClientResource}
 import errand4s.*
 import errand4s.mongo.MongoErrands
 
-import errand4s.cats.CatsInstances.given
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 
 final case class Letter(to: String, template: String) derives WireCodec
 
@@ -199,10 +199,10 @@ val errands = InMemoryErrands[IO, Any](ManualClock())
 
 | Module | Effect | Import |
 | --- | --- | --- |
-| `errand4s-cats` | any `F` with `cats.effect.kernel.Async` | `errand4s.cats.CatsInstances.given` |
-| `errand4s-zio` | `zio.Task` | `errand4s.zio.ZioInstances.given` |
-| `errand4s-kyo` | `A < (Async & Abort[Throwable])` | `errand4s.kyo.KyoInstances.given` |
-| `errand4s-rapid` | `rapid.Task` | `errand4s.rapid.RapidInstances.given` |
+| `errand4s-cats` | any `F` with `cats.effect.kernel.Async` | `errand4s.runtime.cats.CatsInstances.given` |
+| `errand4s-zio` | `zio.Task` | `errand4s.runtime.zio.ZioInstances.given` |
+| `errand4s-kyo` | `A < (Async & Abort[Throwable])` | `errand4s.runtime.kyo.KyoInstances.given` |
+| `errand4s-rapid` | `rapid.Task` | `errand4s.runtime.rapid.RapidInstances.given` |
 
 To change runtime, swap the module and the import. A Mongo application also imports the mongo4s instances for that
 runtime (needed for the client) and `errand4s.mongo.MongoInstances.given`. `errand4s` has its own `Effect` because the Runner has to start and cancel fibers, which mongo4s's `Effect` does not offer. See [Runtimes](docs/runtimes.md).

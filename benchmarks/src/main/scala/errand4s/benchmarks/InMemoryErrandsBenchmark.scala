@@ -12,8 +12,8 @@ import org.openjdk.jmh.infra.Blackhole
 import errand4s.*
 import errand4s.testkit.{InMemoryErrands, InMemoryInstances, ManualClock}
 
-import errand4s.cats.CatsInstances.given
 import errand4s.testkit.InMemoryInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 
 @State(Scope.Benchmark)
 @BenchmarkMode(Array(Mode.Throughput))

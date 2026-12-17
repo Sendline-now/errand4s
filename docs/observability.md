@@ -21,7 +21,7 @@ libraryDependencies ++= Seq(
 
 ## Metrics: definitions
 
-`errand4s.metrics4s.ErrandMetricDefinitions` contains metrics4s definitions:
+`errand4s.metrics.ErrandMetricDefinitions` contains metrics4s definitions:
 
 | Definition | Kind | Meaning |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ from your metrics4s backend (Prometheus, or `MetricsTestkit()` in tests); the `E
 
 ```scala
 import metrics4s.Metrics
-import errand4s.metrics4s.ErrandMetrics
+import errand4s.metrics.ErrandMetrics
 
 for
   metrics <- ErrandMetrics.create[IO]
@@ -69,7 +69,7 @@ transaction body.
 what:
 
 ```scala
-import errand4s.metrics4s.ErrandGauges
+import errand4s.metrics.ErrandGauges
 
 val allocation = ErrandGauges.observe(errands, 5.seconds)
 allocation.use(_ => IO.never) // the gauges are registered while the allocation is open
@@ -97,10 +97,10 @@ renders the dashboard from the definitions, so a renamed metric cannot leave a s
 
 ## Logging
 
-`errand4s.logging4s.ErrandLogging[F]` wraps an existing `logging4s` `Logging[F]`:
+`errand4s.logging.ErrandLogging[F]` wraps an existing `logging4s` `Logging[F]`:
 
 ```scala
-import errand4s.logging4s.ErrandLogging
+import errand4s.logging.ErrandLogging
 
 val log = ErrandLogging[IO] // given logging4s.core.Logging[IO]
 val runId = "0193d1e2-7f3a-7b10-8b3c-6e9a2d1f4c55"

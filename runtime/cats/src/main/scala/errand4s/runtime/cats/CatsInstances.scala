@@ -1,4 +1,4 @@
-package errand4s.cats
+package errand4s.runtime.cats
 
 import scala.concurrent.duration.FiniteDuration
 

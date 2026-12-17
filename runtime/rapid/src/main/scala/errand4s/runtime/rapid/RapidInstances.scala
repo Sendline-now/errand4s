@@ -1,4 +1,4 @@
-package errand4s.rapid
+package errand4s.runtime.rapid
 
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
