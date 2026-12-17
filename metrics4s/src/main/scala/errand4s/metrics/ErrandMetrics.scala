@@ -118,8 +118,11 @@ final class LabelledErrandMetrics[F[*]] private (
     val runs: CounterOf[F, Long, ErrandLabel],
     val runDuration: HistogramOf[F, FiniteDuration, ErrandLabel],
     val leaseLosses: CounterOf[F, Long, ErrandLabel],
+    val abandoned: CounterOf[F, Long, NoLabels],
 ):
   private val known = names.toSet
+
+  def recordAbandoned(count: Int): F[Unit] = abandoned.add(NoLabels, count.toLong)
 
   def recordAttempt(errand: String)(using F: Effect[F]): F[Unit] =
     if known.contains(errand) then attempts.inc(ErrandLabel(errand)) else F.unit
@@ -141,7 +144,7 @@ final class LabelledErrandMetrics[F[*]] private (
       case RunnerEvent.Dead(name, _, _, _, duration, _, _) => recordRun(name, duration)
       case RunnerEvent.LeaseLost(name, _, _, _)            => recordLeaseLoss(name)
       case RunnerEvent.Returned(_, _, _, _)                => F.unit
-      case RunnerEvent.Abandoned(_)                        => F.unit
+      case RunnerEvent.Abandoned(count)                    => recordAbandoned(count)
       case RunnerEvent.PollFailed(_)                       => F.unit
 
 object LabelledErrandMetrics:
@@ -159,8 +162,10 @@ object LabelledErrandMetrics:
       F.flatMap(metrics.register(d._2)) { retries =>
         F.flatMap(metrics.register(d._3)) { runs =>
           F.flatMap(metrics.register(d._4)) { duration =>
-            F.map(metrics.register(d._5)) { losses =>
-              new LabelledErrandMetrics[F](names, attempts, retries, runs, duration, losses)
+            F.flatMap(metrics.register(d._5)) { losses =>
+              F.map(metrics.register(ErrandMetricDefinitions.abandoned)) { abandoned =>
+                new LabelledErrandMetrics[F](names, attempts, retries, runs, duration, losses, abandoned)
+              }
             }
           }
         }
