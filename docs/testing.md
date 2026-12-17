@@ -7,7 +7,7 @@ The in-memory store is not a mock returning canned answers: it implements leases
 keys, transactions, schedules, dead letters, cancellation and TTL under the same `Errands` interface as Mongo.
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.1.0" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.2.0" % Test
 ```
 
 ```scala
@@ -48,6 +48,8 @@ InMemoryErrands[F, E](
   clock: ManualClock = ManualClock(),
   keyScope: KeyScope = KeyScope.Pending,
   retention: FiniteDuration = 7.days,
+  deadRetention: Option[FiniteDuration] = None,
+  dropPayloadOnFinish: Boolean = false,
 )
 ```
 
@@ -77,6 +79,10 @@ eligibility and lease decisions use the clock. In tests either use a short `poll
 `IO.sleep`, or drive the store directly and advance the clock between calls. `ManualClock.Epoch` is
 `2026-01-01T00:00:00Z`.
 
+For a deterministic test prefer `runner.runDue` over starting `runner.run` in the background: it advances schedules,
+claims only what is due, waits for the handlers and returns how many claims it made. Advance `ManualClock` between
+calls for delayed or retry work; `runDue` itself never sleeps for `pollEvery`.
+
 `Effect.randomDouble` supplies jitter; tests that need deterministic retry delays can supply a runtime whose
 `randomDouble` returns a fixed value or call `Backoff.delayFor(attempt, random)` directly.
 
@@ -95,6 +101,10 @@ given Codec[Invoice, String] = codec
 
 val mongoEncoded = InMemoryErrands[IO, BsonValue](clock) // with MongoInstances.given, the same codec as Mongo
 ```
+
+For code that only needs a BSON-encoding store, use the alias
+`type BsonErrands[F[*], Tx] = Errands[F, Tx] { type Encoded = BsonValue }`: both a `MongoErrands` and an
+`InMemoryErrands[IO, BsonValue]` conform, so the same production service can be tested without a server.
 
 Then `enqueue` really calls `encode`, `take` returns the encoded value, and `Runner.handle` really calls `decode`.
 A codec that rejects a value fails the enqueue with `CodecException`; a decode failure dead-letters the run with

@@ -14,11 +14,22 @@ What the artifacts promise, and which versions of Scala, Java and MongoDB are su
 ## What the artifacts promise
 
 * `versionScheme := "semver-spec"` describes the contract of published artifacts.
-* Binary compatibility is checked by [MiMa](https://github.com/lightbend/mima) on every CI build. `0.1.0` is the first
-  baseline.
+* Binary compatibility is checked by [MiMa](https://github.com/lightbend/mima) where a baseline exists. `0.1.0` was
+  the first baseline; `0.2.0` is an allowed 0.x breaking minor and becomes the next baseline.
 * While the library is on `0.x`, a minor release may break binary or source compatibility. Every break is listed here
   with a migration section. From `1.0.0` onward, breaks wait for a major release.
 * `errand4s-kyo` sits outside that promise while Kyo is on a release candidate (`1.0.0-RC7`).
+
+## Migration from 0.1.0
+
+* Drop the legacy `unique_key_active` index on every existing runs collection before starting 0.2.0; startup
+  reports `IndexConflict` while it remains. 0.2 creates `unique_key_pending` and `unique_key_strict`.
+* `Enqueued.AlreadyQueued` now has a second `runState` field. Match on the pattern or use `.state`/`.isNew`.
+* `enqueue` parameters can be bundled in `EnqueueOptions`; `Runner.handleWith` accepts `HandlerOptions`;
+  `MongoErrands.create(database, MongoErrandsConfig())` accepts the store settings. The old named-argument
+  overloads remain, but adding future parameters will change them, so prefer the options classes.
+* `RunnerEvent.Retried` and `Dead` gained an `errorClass` parameter and `ErrandLogRecord` the matching field.
+* `MongoInstances` now explicitly prefers `BsonDocumentCodec` over `WireCodec`, then `BsonCodec`.
 
 ## What the stored documents promise
 

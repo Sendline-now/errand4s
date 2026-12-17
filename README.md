@@ -62,8 +62,8 @@ Add a runtime module and the Mongo store. This example uses `cats-effect`:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"  % "0.1.0",
-  "now.sendline" %% "errand4s-mongo" % "0.1.0",
+  "now.sendline" %% "errand4s-cats"  % "0.2.0",
+  "now.sendline" %% "errand4s-mongo4s" % "0.2.0",
   "now.sendline" %% "mongo4s-cats"   % "7.1.0", // the MongoDB client for the same runtime
 )
 ```
@@ -188,7 +188,7 @@ Dead runs have no TTL; done and cancelled runs expire after seven days. More in 
 `errand4s-testkit` has a real in-memory store, a manual clock and a shared conformance suite:
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.1.0" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.2.0" % Test
 
 val errands = InMemoryErrands[IO, Any](ManualClock())
 ```
@@ -244,20 +244,20 @@ Runnable applications are in [examples/](examples/src/main/scala/errand4s/exampl
 Published for `Scala 3.9` under `now.sendline`:
 
 ```scala
-"now.sendline" %% "errand4s-<module>" % "0.1.0"
+"now.sendline" %% "errand4s-<module>" % "0.2.0"
 ```
 
 | | Module | Notes |
 | --- | --- | --- |
 | core | `errand4s-core` | `Errand`, `Submission`, `Run`, `Backoff`, `Cron`/`Every`, `Missed`, `Errands`, `Runner`, `Effect`, `Codec`, `TxContext`; no Mongo and no effect library |
-| mongo | `errand4s-mongo` | `MongoErrands` and `MongoInstances`: documents, indexes, transactions, schedules, codec bridge |
+| mongo | `errand4s-mongo4s` | `MongoErrands` and `MongoInstances`: documents, indexes, transactions, schedules, codec bridge |
 | runtime | `errand4s-cats` | `cats-effect 3` |
 | | `errand4s-zio` | ZIO 2 |
 | | `errand4s-kyo` | kyo 1.0.0-RC7; needs JDK 25 |
 | | `errand4s-rapid` | rapid |
 | testkit | `errand4s-testkit` | `InMemoryErrands`, `ManualClock`, `InMemoryInstances`, `ConformanceSuite` |
 | integrations | `errand4s-metrics4s` | metric definitions, `ErrandMetrics`, scrape-time `ErrandGauges` |
-| | `errand4s-grafana` | `ErrandDashboard`, built from the same definitions |
+| | `errand4s-metrics4s-grafana` | `ErrandDashboard`, built from the same definitions |
 | | `errand4s-logging4s` | `ErrandLogging` over an existing logging4s logger |
 | dev | `it`, `examples`, `benchmarks` | integration tests on real MongoDB, runnable apps, JMH benchmark |
 
@@ -270,7 +270,7 @@ flowchart LR
         E["Errand[A] · Submission[A] · Run[A]"]
         R["Runner · Backoff · Cron/Every · Errands[F, Tx]"]
     end
-    mongo["errand4s-mongo<br/>MongoErrands[F, S]"] -->|"given Codec, TxContext"| core
+    mongo["errand4s-mongo4s<br/>MongoErrands[F, S]"] -->|"given Codec, TxContext"| core
     mongo --> mongo4s["mongo4s-core + driver"]
     RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|"given Effect[F]"| core
     RT -->|"given mongo4s Effect, RsBridge"| mongo

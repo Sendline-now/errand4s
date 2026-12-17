@@ -108,6 +108,7 @@ for
   definitions <- errands.schedules(Set.empty, 100)                       // ScheduleInfo(id, errandName, rule, missed, nextAt)
   perKind     <- errands.statsByKind                                     // Map[errand name, QueueStats]
   requeued    <- errands.retryAllDead("send-letter", limit = 100)        // returns how many became pending
+  removed     <- errands.unscheduleExceptAuto(Set(sendLetterScheduleId)) // removes definitions not in the set
 yield (found, waiting, inFlight, definitions, perKind, requeued)
 ```
 
@@ -115,8 +116,11 @@ yield (found, waiting, inFlight, definitions, perKind, requeued)
 include `Inspected` (payload and key included; treat them as operator data). `retryAllDead` walks the newest
 dead entries of one kind and calls `retryDead` on each; entries whose key conflicts with a live run stay dead
 and are not counted. `schedules` returns the stored definitions without the pending window; `inspect` and
-`deadLetters` remain the detailed views. `statsByKind` first looks for the distinct names through the whole collection, finished runs included, and then counts
-per name. Use it for an operator's question, not for a gauge that is scraped every few seconds.
+`deadLetters` remain the detailed views. `unscheduleExcept` and `unscheduleExceptAuto(keep)` remove every stored
+schedule whose id is not in the application's full set and return how many were removed; use it at startup to
+clean up schedules deleted from code. `statsByKind` aggregates only pending, running and dead documents using the
+partial indexes; finished history is not scanned. `findByKey` is also available on `ErrandPosting`, where an
+enqueue-side component only needs that side.
 
 ## What has no operation
 

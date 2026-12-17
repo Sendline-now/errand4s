@@ -6,9 +6,9 @@ The two integrations are separate modules; neither is needed by core or the Mong
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-metrics4s" % "0.1.0",
-  "now.sendline" %% "errand4s-grafana"   % "0.1.0",
-  "now.sendline" %% "errand4s-logging4s" % "0.1.0",
+  "now.sendline" %% "errand4s-metrics4s" % "0.2.0",
+  "now.sendline" %% "errand4s-metrics4s-grafana"   % "0.2.0",
+  "now.sendline" %% "errand4s-logging4s" % "0.2.0",
 )
 ```
 
@@ -62,6 +62,12 @@ The counters/histograms are per Runner process: Prometheus should sum them acros
 duration, `LeaseLost` a lease loss, and `Abandoned` the runs whose worker died on the last attempt. The observer runs after the database outcome write, never inside a
 transaction body.
 
+For per-errand series, `ErrandMetrics.create(names)` registers the same counters and histogram with one bounded
+`errand` label. Register exactly the closed set of names the Runner handles. The result has
+`recordAttempt(errand)`, `recordRetry(errand)`, `recordRun(errand, duration)`, `recordLeaseLoss(errand)` and an
+`observer`; an event for a name outside `names` is ignored. Abandoned is a single count because the reap does
+not identify a kind. This makes a slow pass and a fast letter separate histogram series.
+
 ## Gauges read at scrape time
 
 `ErrandGauges.observe(errands, timeout)` registers the four gauges as metrics4s observable gauges. It reads
@@ -80,12 +86,17 @@ already import to build the metrics backend). A failed/timed-out read is dropped
 own callback-error metric; it does not break the scrape. Because every copy reports the same database value, the
 values are identical across pods. `oldestReadyAge` is reported as zero when there is no ready run, so the main
 alert is "oldest ready age above the acceptable delay": it rises when work is stuck even if queue length looks
-small. Dead count alerts separately; dead runs do not disappear by themselves.
+small. Dead count alerts separately; dead runs do not disappear by themselves unless `deadRetention` is set.
+
+`ErrandGauges.observe(errands, names, timeout)` registers the same four gauges labelled by those names. It reads
+`errands.statsByKind` once per scrape. The Mongo implementation aggregates pending, running and dead counts and
+the oldest pending `runAt` separately; the partial indexes keep finished runs out of that read.
 
 ## The dashboard and max vs sum
 
 `errand4s.grafana.ErrandDashboard.dashboard` is a `metrics4s.grafana.Dashboard` built from the same definitions.
-`dashboard.render` gives JSON for Grafana; it has two rows:
+`dashboard.render` gives JSON for Grafana; it has two rows, and `ErrandDashboard.rows` exposes the same two
+`metrics4s.grafana.Row` values for an application's own dashboard:
 
 * **Is the queue moving?** — oldest ready age, ready, running and dead gauges;
 * **Processing** — rates of attempts, retries, runs, lease losses and abandoned runs, and p50/p95/p99 handler duration.
@@ -113,11 +124,13 @@ log.cancelObserved("send-letter", runId, 1, 8)
 log.shutdownReturned("send-letter", runId, 1, 8)
 ```
 
-Each call logs an `ErrandLogRecord(event, errand, runId, attempt, maxAttempts, durationMs, outcome)` with the
-event name as the message. It contains no payload, key, owner or error message. Call the methods after the
+Each call logs an `ErrandLogRecord(event, errand, runId, attempt, maxAttempts, durationMs, outcome, errorClass)`
+with the event name as the message. It contains no payload, key, owner or error message. Call the methods after the
 database write (or after a confirmed lost lease), never inside a transaction body. `ErrandLogging.observer` maps
 every `RunnerEvent` (`Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned`, `PollFailed`) to these
-methods; install it with `runner.observe(logging.observer)`. `PollFailed` logs only the error class name.
+methods; install it with `runner.observe(logging.observer)`. `claimed` is logged at debug (two info lines per
+frequent run are too much); `retry` and `dead` include `errorClass` from the event, never the error message.
+`PollFailed` logs only the error class name.
 
 `DeadLetter.lastError` in the database contains the error kind and a bounded message for operators. Fetch it with
 [`inspect`](operations.md#inspect)/`deadLetters`; do not log whole `Inspected` values. A user who wants the cause

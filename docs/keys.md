@@ -51,25 +51,42 @@ InMemoryErrands[IO, Any](clock, keyScope = KeyScope.PendingAndRunning)
 running one reaches `done`, `dead` or `cancelled`. Use it when two handlers for the same key must never overlap,
 not only when the queue should not hold duplicates.
 
-The scope is a store-level setting, not a per-enqueue option: MongoDB enforces it with one unique partial index
-whose partial filter differs between the two scopes. Changing the scope of an existing collection means dropping
-the old unique index and letting startup create the other one; create a new database/collection or migrate in a
-quiet period. In the in-memory store the same setting is a constructor argument.
+`KeyScope` is the default for the store. An individual errand can override it:
+
+```scala
+val strict = Errand[Letter]("send-letter").withKeyScope(KeyScope.PendingAndRunning)
+```
+
+MongoDB enforces the strict scope with a separate `strictKey` field and unique partial index
+`unique_key_strict` over `pending` and `running`; pending-only runs do not write that field. Both scopes can
+therefore live in one collection. Changing the store-level setting is allowed because both indexes coexist; a
+collection created by 0.1 with the old `unique_key_active` index needs that index dropped first.
 
 ## What enqueue returns
 
 ```scala
 enum Enqueued:
   case Queued(runId: RunId)
-  case AlreadyQueued(runId: RunId)
+  case AlreadyQueued(runId: RunId, runState: RunState = RunState.Pending)
 ```
 
-`Enqueued.id` gives the id in both cases. A duplicate enqueue does not change `runAt`, the payload or the retry policy of the existing run. It only counts itself in the `enqueues` field, and that write matters in a transaction: a worker cannot claim the waiting run until the commit, so its handler reads what the transaction wrote. In a transaction the upsert is matched rather than duplicate-keying, so an
+`Enqueued.id` gives the id in both cases, `Enqueued.state` gives the state of an existing run (a newly created run is
+`Pending`), and `isNew` tells the two cases apart. A duplicate enqueue does not change `runAt`, the payload or the retry policy of the existing run. It only counts itself in the `enqueues` field, and that write matters in a transaction: a worker cannot claim the waiting run until the commit, so its handler reads what the transaction wrote. In a transaction the upsert is matched rather than duplicate-keying, so an
 ordinary "already queued" does not abort the transaction; a concurrent upsert race is left to the driver's
 transaction retry, and outside a transaction the store repeats the upsert, up to ten times.
 
 A schema-breaking payload change is not a reason to change the dedupe semantics: use a new errand name/version.
 Two different errands with the same `String` key are unrelated unless they share the errand name.
+
+## Caller-chosen ids
+
+`enqueueAuto(submission, id = RunId("letter:42"))` (and the transactional `enqueue`) uses the id you provide. If
+that id exists in **any** state — pending, running, done, dead or cancelled — nothing is added and the answer is
+`AlreadyQueued(id, state)`. This is an idempotent enqueue that does not need a replica set. The promise lasts as
+long as the retained run document: once the TTL deletes it, the same id can be inserted again. The id is unique
+across all errands in the collection, so ids should include the errand name when names are shared across kinds.
+An `EnqueueOptions` value can carry the id, delay and key together; `withId` and the other `with…` methods avoid
+positional argument drift.
 
 ## When the key is released
 
@@ -88,19 +105,19 @@ conflicting run first releases the key.
 
 ## How it is stored
 
-The default `KeyScope.Pending` creates the unique partial index `unique_key_pending`:
+Both indexes are created. `unique_key_pending` is the pending-only index:
 
 ```javascript
 { name: 1, key: 1 }  unique,
 partialFilterExpression: { state: "pending", key: { $exists: true } }
 ```
 
-The strict scope creates `unique_key_active` with
-`partialFilterExpression: { state: { $in: ["pending", "running"] }, key: { $exists: true } }`.
+The strict scope writes the same key to `strictKey` and is covered by `unique_key_strict` over
+`{ name: 1, strictKey: 1 }` with
+`partialFilterExpression: { state: { $in: ["pending", "running"] }, strictKey: { $exists: true } }`.
 
-The `$in` form requires MongoDB 6.0. `MongoErrands.create` creates the configured index and fails with a driver
+The `$in` form requires MongoDB 6.0. `MongoErrands.create` creates both indexes and fails with a driver
 index error if a same-named index has conflicting options; it does not silently run with weaker uniqueness. Keys
 without a value are omitted from the document and are not in the index. The in-memory store implements the same
 two scopes under its lock, and the shared [`ConformanceSuite`](testing.md) checks the scope rules against both
-stores. A change of `keyScope` on an existing Mongo collection is rejected at startup with `IndexConflict` when the
-other scope's unique index is still present; drop the old index first.
+stores. A legacy `unique_key_active` index is rejected with `IndexConflict`; drop it before using 0.2.

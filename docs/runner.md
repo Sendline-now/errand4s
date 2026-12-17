@@ -35,11 +35,22 @@ The method returns only the effect; there is no blocking thread or `Future` in t
 
 ## Registering handlers
 
-`handle(errand: Errand[A], concurrent: Int = 1)(body: Run[A] => F[Unit])` returns a new Runner with one more
+`handle(errand: Errand[A], concurrent: Int = 1, timeout: FiniteDuration = Duration.Zero, lease: FiniteDuration = Duration.Zero, onDead: Option[(Run[A], Failure) => F[Unit]] = None)(body: Run[A] => F[Unit])`
+returns a new Runner with one more
 handler. Handlers are registered by the errand **name**, not by object identity. A second handler for the same
 name, including one with a different payload type, throws `DuplicateHandler` (an `InvalidConfiguration`) on
 the `handle` call, before any work is claimed. An empty errand name and `concurrent < 1` are rejected the same
 way.
+
+A non-zero `timeout` or `lease` overrides the Runner-wide value for this errand only; zero inherits. The same
+settings can be bundled in `HandlerOptions` and passed to `handleWith`, for example
+`handleWith(sendLetter, HandlerOptions().withConcurrency(2).withTimeout(1.minute).withLease(90.seconds))`.
+Retention is set on the errand definition itself: `sendLetter.withRetention(1.hour)` overrides the store's
+`retention` for runs of that errand, including their `done` expiry and cancellation.
+`onDead` is called once after the dead write is accepted, with the decoded `Run[A]` and the `Failure`. It is
+at-most-once: a process that stops between writing the state and calling the callback loses the call, and a
+callback error is ignored; the callback must not be the only place where a domain invariant is recorded. It is
+not called for a decode failure because no payload can be decoded.
 
 `Runner(errands)` itself needs no `Effect`; `run` does. The Runner is immutable: every builder method returns a
 new Runner with one setting changed. The schedule tick runs for the names in the handler registry; only register
@@ -75,12 +86,34 @@ an errand with the payload type its handler expects. See [Errands and retries](e
 `withHandlerTimeout(d)` races the handler against a sleep of `d`. If the sleep wins, the handler is cancelled and
 `HandlerTimedOut(d)` follows the normal retry policy (a `Handler` failure, counted attempt). The timeout is
 per handler invocation, not a lease setting; without it a stuck handler holds its slot and renews its lease forever.
-`withoutHandlerTimeout` removes it.
+`withoutHandlerTimeout` removes it. A timeout **cancels and waits for the handler**: `race` does not return until
+the loser has observed cancellation. A blocking client such as `IO.blocking(Thread.sleep(...))` cannot be
+interrupted, so the deadline is reported after the blocking call returns, not after `d`; the slot and the lease
+are held for that whole time. A handler in an uncancelable step behaves the same way. The work may already have
+happened before the timeout is reported, and the retry may do it again (at-least-once). Put the first deadline in
+the client itself (SMTP, HTTP, the blocking executor), and use the Runner timeout as the outer safety net.
+`runner.deadOnTimeout` changes what a timeout means: instead of following the retry policy it writes the run
+dead immediately; `retryOnTimeout` restores the default.
 
 `enqueueAuto` also wakes the Runners that were built with the same store value in the same process, so a local job does
 not wait for `pollEvery`. Everything else waits for the next poll: a job from another process, from another store value,
 or from a transaction, which nobody may see before the commit.
 [Transactions](transactions.md#side-effects-must-stay-outside) shows how to wake the Runner after a commit.
+
+## Processing what is due once
+
+`runner.runDue: F[Int]` advances the registered schedules, takes only work that is due, waits for those handlers
+and returns how many runs it claimed (a retried attempt is another claim). It does not start the polling loop,
+sleep for `pollEvery`, reclaim future work, or stop timers; with `ManualClock` a test can enqueue, advance the
+clock, call `runDue` and inspect the result without background fibers. It is also useful for a command-line job
+that should drain the currently ready queue and exit. A delayed run stays pending, and a failed run with a
+non-zero backoff stays pending until the clock reaches its retry time.
+
+## Events and logs
+
+`RunnerEvent.Retried` and `RunnerEvent.Dead` carry `errorClass: String`, the throwable class name (never its
+message), and `ErrandLogRecord` carries the same field. `ErrandLogging` writes `claimed` at debug; the done,
+retry and dead lines remain at info/warn. `ErrandLogging` does not log payloads.
 
 Expired leases are reclaimed on the slower `reclaimEvery` cadence (default 30 seconds): on those polls
 `includeExpired` is true and `reap(handledNames)` is called once before `actionable`. Between them only pending-due work is queried. A poll that took over expired runs looks for more at once, so the runs of

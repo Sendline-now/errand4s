@@ -11,10 +11,10 @@ Pick one runtime module, the Mongo store, and the mongo4s client for the same ru
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"    % "0.1.0",
-  "now.sendline" %% "errand4s-mongo"   % "0.1.0",
+  "now.sendline" %% "errand4s-cats"    % "0.2.0",
+  "now.sendline" %% "errand4s-mongo4s"   % "0.2.0",
   "now.sendline" %% "mongo4s-cats"     % "7.1.0",
-  "now.sendline" %% "errand4s-testkit" % "0.1.0" % Test, // optional: the in-memory store
+  "now.sendline" %% "errand4s-testkit" % "0.2.0" % Test, // optional: the in-memory store
 )
 ```
 
@@ -25,7 +25,7 @@ libraryDependencies ++= Seq(
 | Kyo | `errand4s-kyo`, `mongo4s-kyo` |
 | rapid | `errand4s-rapid`, `mongo4s-rapid` |
 
-A runtime module brings `errand4s-core`. `errand4s-mongo` brings the core of mongo4s and the official MongoDB driver, but not the client for a runtime. The
+A runtime module brings `errand4s-core`. `errand4s-mongo4s` brings the core of mongo4s and the official MongoDB driver, but not the client for a runtime. The
 [module table](../README.md#modules) lists every artifact and what it is for.
 
 Requirements: Scala 3.9 or newer, JDK 17 or newer (JDK 25 for `errand4s-kyo`) and MongoDB **6.0+** for the

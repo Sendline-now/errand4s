@@ -84,7 +84,7 @@ abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends A
           first     <- errands.enqueueAuto(letter(Letter("a", "one")), key = "feed:42")
           taken     <- errands.take(1, Set("send-letter"), WorkerId("w1"), 30.seconds, includeExpired = false).map(_.head)
           duplicate <- errands.enqueueAuto(letter(Letter("b", "two")), key = "feed:42")
-          _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id)
+          _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id, RunState.Running)
           _         <- errands.finish(taken)
         yield succeed
       }
@@ -229,7 +229,7 @@ abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends A
       }
     }
 
-    "reject a KeyScope change while the other unique index still exists" in {
+    "allow the store KeyScope setting to change because both key indexes coexist" in {
       val databaseName = s"errand4s_it_${RunIds.newId().value.take(8)}"
       MongoClientResource.fromConnectionString[IO](mongoUrl).use { client =>
         client.getDatabase(databaseName).flatMap { database =>
@@ -237,7 +237,7 @@ abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends A
             .create[IO, CatsStream[IO]](database, keyScope = KeyScope.Pending)
             .flatMap { _ =>
               MongoErrands.create[IO, CatsStream[IO]](database, keyScope = KeyScope.PendingAndRunning).attempt.map { result =>
-                result.left.toOption.map(_.getClass.getSimpleName) shouldBe Some("IndexConflict")
+                result.isRight shouldBe true
               }
             }
             .guaranteeCase(_ => database.drop)
