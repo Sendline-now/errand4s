@@ -12,7 +12,7 @@ Pick one runtime module, the Mongo store, and the mongo4s client for the same ru
 ```scala
 libraryDependencies ++= Seq(
   "now.sendline" %% "errand4s-cats"    % "0.2.0",
-  "now.sendline" %% "errand4s-mongo4s"   % "0.2.0",
+  "now.sendline" %% "errand4s-mongo4s" % "0.2.0",
   "now.sendline" %% "mongo4s-cats"     % "7.1.0",
   "now.sendline" %% "errand4s-testkit" % "0.2.0" % Test, // optional: the in-memory store
 )
