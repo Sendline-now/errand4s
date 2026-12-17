@@ -35,22 +35,37 @@ The method returns only the effect; there is no blocking thread or `Future` in t
 
 ## Registering handlers
 
-`handle(errand: Errand[A], concurrent: Int = 1, timeout: FiniteDuration = Duration.Zero, lease: FiniteDuration = Duration.Zero, onDead: Option[(Run[A], Failure) => F[Unit]] = None)(body: Run[A] => F[Unit])`
+```scala
+def handle[A](
+    errand: Errand[A],
+    concurrent: Int = 1,
+    timeout: FiniteDuration | Option[FiniteDuration] = Duration.Zero,
+    lease: FiniteDuration | Option[FiniteDuration] = Duration.Zero,
+    onDead: Option[(Run[A], Failure) => F[Unit]] = None,
+)(body: Run[A] => F[Unit]): Runner[F, E]
+```
+
 returns a new Runner with one more
 handler. Handlers are registered by the errand **name**, not by object identity. A second handler for the same
 name, including one with a different payload type, throws `DuplicateHandler` (an `InvalidConfiguration`) on
 the `handle` call, before any work is claimed. An empty errand name and `concurrent < 1` are rejected the same
 way.
 
-A non-zero `timeout` or `lease` overrides the Runner-wide value for this errand only; zero inherits. The same
-settings can be bundled in `HandlerOptions` and passed to `handleWith`, for example
-`handleWith(sendLetter, HandlerOptions().withConcurrency(2).withTimeout(1.minute).withLease(90.seconds))`.
+A `timeout` or `lease` given as a duration or as `Some(duration)` overrides the Runner-wide value for this errand
+only. `Duration.Zero` and `None` inherit it. A value that is set must be at least one millisecond: `Some(Duration.Zero)`,
+a negative value or `500.micros` throws `InvalidConfiguration`. The same settings can be bundled in
+`HandlerOptions` and passed to `handleWith`, for example
+`handleWith(sendLetter, HandlerOptions.default.withConcurrency(2).withTimeout(1.minute).withLease(90.seconds))(body)`.
+`handleWith(errand, options, onDead)(body)` sets the callback too. `HandlerOptions` has a private constructor:
+start from `HandlerOptions.default`.
 Retention is set on the errand definition itself: `sendLetter.withRetention(1.hour)` overrides the store's
-`retention` for runs of that errand, including their `done` expiry and cancellation.
+`retention` for runs of that errand, including their `done` expiry, cancellation and the runs of its schedules.
 `onDead` is called once after the dead write is accepted, with the decoded `Run[A]` and the `Failure`. It is
-at-most-once: a process that stops between writing the state and calling the callback loses the call, and a
-callback error is ignored; the callback must not be the only place where a domain invariant is recorded. It is
-not called for a decode failure because no payload can be decoded.
+at-most-once: a process that stops between writing the state and calling the callback loses the call. A callback
+that fails is reported as `RunnerEvent.OnDeadFailed(name, runId, errorClass)` and not retried; the callback must not
+be the only place where a domain invariant is recorded. It is not called for a decode failure, because no payload
+can be decoded, and not for a run that the reaper buries as `Abandoned` after its worker died: the reaper writes
+those in bulk and reports only `RunnerEvent.Abandoned(count)`.
 
 `Runner(errands)` itself needs no `Effect`; `run` does. The Runner is immutable: every builder method returns a
 new Runner with one setting changed. The schedule tick runs for the names in the handler registry; only register
@@ -103,11 +118,18 @@ or from a transaction, which nobody may see before the commit.
 ## Processing what is due once
 
 `runner.runDue: F[Int]` advances the registered schedules, takes only work that is due, waits for those handlers
-and returns how many runs it claimed (a retried attempt is another claim). It does not start the polling loop,
-sleep for `pollEvery`, reclaim future work, or stop timers; with `ManualClock` a test can enqueue, advance the
-clock, call `runDue` and inspect the result without background fibers. It is also useful for a command-line job
-that should drain the currently ready queue and exit. A delayed run stays pending, and a failed run with a
+and returns how many runs it claimed (a retried attempt is another claim). It polls again while the last poll
+claimed something, so a retry with a zero backoff is handled in the same call. It does not start the polling
+loop, sleep for `pollEvery`, reclaim future work, or stop timers; with `ManualClock` a test can enqueue, advance
+the clock, call `runDue` and inspect the result without background fibers. It is also useful for a command-line
+job that should drain the currently ready queue and exit. A delayed run stays pending, and a failed run with a
 non-zero backoff stays pending until the clock reaches its retry time.
+
+`runDue` stops claiming after 10,000 runs (`Runner.RunDueLimit`); `runDue(maxClaims)` sets another bound, at least
+one. The bound matters when a handler enqueues its own errand: without it the call would never return. Call it
+again while it returns the bound to drain a longer queue. When `runDue` is cancelled or a poll fails, it stops the
+same way `run` does: running handlers get `shutdownGrace` to finish, and the rest are cancelled and returned to the
+queue.
 
 ## Events and logs
 
@@ -192,7 +214,7 @@ document at enqueue; `concurrent` limits are local to each Runner and may differ
 | `lease(d)` | 30 seconds | lease length requested on `take`; renewed every `d / 3` |
 | `writeRetryEvery(d)` | 100 ms | delay between retries of a failed `finish`/`fail` write |
 | `withHandlerTimeout(d)` / `withoutHandlerTimeout` | no timeout | per-invocation handler deadline; expiry is a retryable `Handler` failure |
-| `observe(observer)` / `onEvent(f)` | empty | receives `Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned` and `PollFailed`; observer errors are ignored |
+| `observe(observer)` / `onEvent(f)` | empty | receives `Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned`, `OnDeadFailed` and `PollFailed`; observer errors are ignored |
 
 `pollEvery`, `reclaimEvery` and `lease` must be positive; the two grace values may be zero. Changing a setting
 returns a new immutable Runner. The worker id is generated once per `run` from the host name, the process id and a random part; the

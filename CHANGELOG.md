@@ -7,40 +7,58 @@ Notable changes per release. Binary compatibility rules and upgrade notes are in
 
 ## 0.2.0
 
-A backwards-incompatible minor release; see [COMPATIBILITY.md](COMPATIBILITY.md#migration-from-010) for the
-upgrade steps. MongoDB queues from 0.1 need the legacy `unique_key_active` index dropped once.
+A minor release that breaks `0.1.0`; see [COMPATIBILITY.md](COMPATIBILITY.md#migration-from-010) for the upgrade
+steps. Two artifacts are renamed. A queue from 0.1 in the strict key scope has its old index replaced on startup.
 
 ### Added
 
-- Caller-chosen ids for idempotent enqueue: `enqueueAuto(submission, id = RunId("letter:42"))`. An id that
-  exists in any state adds nothing and `Enqueued.state` reports its state.
-- Per-errand `timeout` and `lease` overrides on `handle`, `Errand.withRetention`, `onDead` callbacks with the
-  decoded run and failure, `runner.runDue` for one-shot draining, and `deadOnTimeout`/`retryOnTimeout` for the
-  timeout outcome.
-- `deadRetention`, `dropPayloadOnFinish`, per-errand key scopes (`Errand.withKeyScope`), labels per errand in
-  `ErrandMetrics.create(names)` and `ErrandGauges.observe(errands, names, timeout)`.
-- `EnqueueOptions`, `HandlerOptions` and `MongoErrandsConfig` with `with…` methods; `handleWith`.
-- `BsonErrands`, `findByKey` on `ErrandPosting`, `ErrandDashboard.rows`, `unscheduleExcept`/`unscheduleExceptAuto`.
-- `Inspected.expiresAt`; retry and dead events/log records carry `errorClass`; `claimed` logs at debug.
+- Caller-chosen ids for an idempotent enqueue: `enqueueAuto(submission, id = RunId("letter:42"))`. An id that
+  exists in any state adds nothing, and `Enqueued.state` reports its state. Concurrent enqueues of one id queue it
+  once.
+- Per-errand `timeout` and `lease` on `handle`, `Errand.withRetention`, `Errand.withKeyScope`, and `onDead`
+  callbacks with the decoded run and the failure.
+- `runner.runDue` handles what is due once and returns how many runs it claimed; `runDue(maxClaims)` bounds it.
+- `deadOnTimeout` and `retryOnTimeout` choose what a handler timeout means.
+- `deadRetention` and `dropPayloadOnFinish` for the store.
+- `EnqueueOptions`, `HandlerOptions` and `MongoErrandsConfig`, each with a `default` value and `with…` methods;
+  `handleWith`, with or without `onDead`.
+- Labels per errand: `ErrandMetrics.create(names)` and `ErrandGauges.observe(errands, names, timeout)`.
+- `RunnerEvent.OnDeadFailed`, logged by `ErrandLogging` at warn.
+- `BsonErrands`, `findByKey` on `ErrandPosting`, `ErrandDashboard.rows`, `unscheduleExcept` and
+  `unscheduleExceptAuto`, `Inspected.expiresAt`.
+- Retry and dead events and log records carry `errorClass`; `claimed` is logged at debug.
 
 ### Changed
 
-- Published artifact names are now `errand4s-mongo4s` (formerly `errand4s-mongo`) and
-  `errand4s-metrics4s-grafana` (formerly `errand4s-grafana`); Scala package names are unchanged.
-- `MongoInstances` codec priority is `BsonDocumentCodec`, then `WireCodec`, then `BsonCodec`.
-- `AlreadyQueued` carries the state and `enqueue`/`ErrandPosting` settings move to `EnqueueOptions`.
-- `MongoErrands.create` accepts `MongoErrandsConfig`; `MongoInstances` now has the documented priority.
-- Handler timeouts cancel and wait for the handler; blocking and uncancelable handlers are documented in
+- The artifacts `errand4s-mongo` and `errand4s-grafana` are now `errand4s-mongo4s` and
+  `errand4s-metrics4s-grafana`. The Scala packages did not change.
+- `MongoInstances` prefers `BsonDocumentCodec`, then `WireCodec`, then `BsonCodec`.
+- `Enqueued.AlreadyQueued` carries the state of the existing run.
+- `MongoErrands.create` accepts a `MongoErrandsConfig`.
+- The key indexes are always `unique_key_pending` and `unique_key_strict`, so a strict errand and a pending-only
+  one can share a collection and the store-level `keyScope` can change. A 0.1 `unique_key_active` index is
+  replaced on startup.
+- A handler timeout cancels the handler and waits for it; blocking and uncancelable handlers are described in
   [Runner](docs/runner.md).
-- Key indexes are always `unique_key_pending` and `unique_key_strict`; changing the store-level `keyScope` no
-  longer conflicts, and both scopes can share a collection.
+- A handler `timeout` or `lease` that is set must be at least one millisecond.
+- The dashboard shows the database gauges per errand with `max by (errand)` and sums them at the top.
+- `ErrandLogging.pollFailed` writes the error class to `errorClass` instead of `outcome`.
 
 ### Fixed
 
-- `Errand` rejects empty names and names with leading/trailing whitespace at construction; negative retention
-  is refused and zero is documented.
+- An enqueue with an id could overwrite a run that another copy had just inserted and a worker had claimed, and
+  both callers were told the run was new. The enqueue is now one write, and only the call that inserted the run
+  gets `Queued`. In a transaction an enqueue of an existing id now writes, so a worker cannot take the run before
+  the commit.
+- A codec that threw while `onDead` was set left the handler slot taken for good.
+- Labelled metrics did not count abandoned runs; `errand_abandoned` is now one unlabelled total beside them.
+- Schedules ignored the retention of their errand; the in-memory store gave their runs seven days whatever the
+  store said.
+- `runDue` left its handlers running when it was cancelled or a poll failed, and could loop forever.
+- The in-memory `statsByKind` listed kinds with only finished runs, which MongoDB leaves out.
+- `Errand` rejects empty names and names with leading or trailing whitespace; a negative retention is refused.
 - Per-kind stats use indexed aggregation instead of scanning finished runs.
-- A busy Runner yields to handlers while waiting for a slot, improving one-slot throughput.
+- A busy Runner yields to its handlers while it waits for a slot, so one slot handles runs faster.
 
 ## 0.1.0
 

@@ -59,8 +59,9 @@ val strict = Errand[Letter]("send-letter").withKeyScope(KeyScope.PendingAndRunni
 
 MongoDB enforces the strict scope with a separate `strictKey` field and unique partial index
 `unique_key_strict` over `pending` and `running`; pending-only runs do not write that field. Both scopes can
-therefore live in one collection. Changing the store-level setting is allowed because both indexes coexist; a
-collection created by 0.1 with the old `unique_key_active` index needs that index dropped first.
+therefore live in one collection. Changing the store-level setting is allowed because both indexes coexist. A
+collection created by 0.1 in the strict scope has the old `unique_key_active` index; `MongoErrands.create` replaces
+it with the two new ones.
 
 ## What enqueue returns
 
@@ -71,7 +72,7 @@ enum Enqueued:
 ```
 
 `Enqueued.id` gives the id in both cases, `Enqueued.state` gives the state of an existing run (a newly created run is
-`Pending`), and `isNew` tells the two cases apart. A duplicate enqueue does not change `runAt`, the payload or the retry policy of the existing run. It only counts itself in the `enqueues` field, and that write matters in a transaction: a worker cannot claim the waiting run until the commit, so its handler reads what the transaction wrote. In a transaction the upsert is matched rather than duplicate-keying, so an
+`Pending`), and `isNew` tells the two cases apart. A duplicate enqueue, by key or by id, does not change `runAt`, the payload or the retry policy of the existing run. It only counts itself in the `enqueues` field, and that write matters in a transaction: a worker cannot claim the waiting run until the commit, so its handler reads what the transaction wrote. In a transaction the upsert is matched rather than duplicate-keying, so an
 ordinary "already queued" does not abort the transaction; a concurrent upsert race is left to the driver's
 transaction retry, and outside a transaction the store repeats the upsert, up to ten times.
 
@@ -81,12 +82,19 @@ Two different errands with the same `String` key are unrelated unless they share
 ## Caller-chosen ids
 
 `enqueueAuto(submission, id = RunId("letter:42"))` (and the transactional `enqueue`) uses the id you provide. If
-that id exists in **any** state — pending, running, done, dead or cancelled — nothing is added and the answer is
-`AlreadyQueued(id, state)`. This is an idempotent enqueue that does not need a replica set. The promise lasts as
-long as the retained run document: once the TTL deletes it, the same id can be inserted again. The id is unique
-across all errands in the collection, so ids should include the errand name when names are shared across kinds.
-An `EnqueueOptions` value can carry the id, delay and key together; `withId` and the other `with…` methods avoid
-positional argument drift.
+that id exists in **any** state (pending, running, done, dead or cancelled), nothing is added and the answer is
+`AlreadyQueued(id, state)`. The existing run is not changed: its state, attempts, lease and payload stay as they
+are. Many copies may enqueue the same id at the same moment; exactly one of them gets `Queued`. This is an
+idempotent enqueue that does not need a replica set. The promise lasts as long as the retained run document: once
+the TTL deletes it, the same id can be inserted again. The id is unique across all errands in the collection, so
+ids should include the errand name when names are shared across kinds.
+
+With both an id and a key, the id is checked first: an existing id answers `AlreadyQueued(id, state)` whatever its
+key. Otherwise the key rule applies, and a pending run that holds the key answers `AlreadyQueued` with **its** id;
+the id you gave is not stored.
+
+An `EnqueueOptions` value carries the delay, key and id together:
+`errands.enqueueAuto(submission, EnqueueOptions.default.withId(RunId("letter:42")).withKey("user:7"))`.
 
 ## When the key is released
 
@@ -116,8 +124,8 @@ The strict scope writes the same key to `strictKey` and is covered by `unique_ke
 `{ name: 1, strictKey: 1 }` with
 `partialFilterExpression: { state: { $in: ["pending", "running"] }, strictKey: { $exists: true } }`.
 
-The `$in` form requires MongoDB 6.0. `MongoErrands.create` creates both indexes and fails with a driver
-index error if a same-named index has conflicting options; it does not silently run with weaker uniqueness. Keys
-without a value are omitted from the document and are not in the index. The in-memory store implements the same
-two scopes under its lock, and the shared [`ConformanceSuite`](testing.md) checks the scope rules against both
-stores. A legacy `unique_key_active` index is rejected with `IndexConflict`; drop it before using 0.2.
+The `$in` form requires MongoDB 6.0. `MongoErrands.create` creates both indexes and fails with `IndexConflict` if a
+same-named index has other options; it does not silently run with weaker uniqueness. Keys without a value are
+omitted from the document and are not in the index. The in-memory store implements the same two scopes under its
+lock, and the shared [`ConformanceSuite`](testing.md) checks the scope rules against both stores. A legacy
+`unique_key_active` index from 0.1 is dropped after the new indexes exist.

@@ -81,7 +81,8 @@ eligibility and lease decisions use the clock. In tests either use a short `poll
 
 For a deterministic test prefer `runner.runDue` over starting `runner.run` in the background: it advances schedules,
 claims only what is due, waits for the handlers and returns how many claims it made. Advance `ManualClock` between
-calls for delayed or retry work; `runDue` itself never sleeps for `pollEvery`.
+calls for delayed or retry work; `runDue` itself never sleeps for `pollEvery`. It stops after 10,000 claims, or after
+`runDue(maxClaims)`, so a handler that enqueues its own errand cannot keep a test running forever.
 
 `Effect.randomDouble` supplies jitter; tests that need deterministic retry delays can supply a runtime whose
 `randomDouble` returns a fixed value or call `Backoff.delayFor(attempt, random)` directly.
@@ -151,19 +152,27 @@ def check[F[*], Tx, A](
     codec: Codec[A, errands.Encoded],
     lease: FiniteDuration = 100.millis,
     keyScope: KeyScope = KeyScope.Pending,
+    retention: FiniteDuration = 7.days,
+    deadRetention: Option[FiniteDuration] = None,
+    dropPayloadOnFinish: Boolean = false,
 )(using Effect[F], TxContext[Tx]): F[List[String]] =
-  ConformanceSuite(errands, advance, payloads, codec, lease, keyScope).run
+  ConformanceSuite(errands, advance, payloads, codec, lease, keyScope, retention, deadRetention, dropPayloadOnFinish).run
 ```
+
+`keyScope`, `retention`, `deadRetention` and `dropPayloadOnFinish` tell the suite how the store was configured, so
+it knows what to expect.
 
 `advance` is how the suite moves time: `duration => F.delay(clock.advance(duration))` for the in-memory store,
 `F.sleep` for a real database. The result is the list of failed check descriptions; an empty list is success.
-The suite has 31 named checks: claim increments attempts/token, finish marks done, `after` delays eligibility,
+The suite has 40 named checks: claim increments attempts/token, finish marks done, `after` delays eligibility,
 lease reclaim increments the token and rejects the old owner, finish after expiry without reclaim, duplicate
 pending keys, strict vs pending-only running keys, key release after finish/cancel, cancel pending/running and
 its token, retry delay, permanent failure, finish twice, `retryDead`, `KeyConflict`, dead-letter filtering and
 paging, unknown kinds, reap as abandoned, `actionable` with and without expired leases, stats, the rule that a keyed failure or return yields to a newer pending run, a schedule lifecycle, unknown ids, `findByKey`, pending/running lists,
-schedule listing, per-kind stats and `retryAllDead`. `keyScope` lets the same suite run against
-both store modes. The testkit's own tests add real-codec encode/decode, DST and missed-policy vectors. A new
+schedule listing, per-kind stats and `retryAllDead`; caller-chosen ids, alone and with a key that another run holds;
+the expiry of finished, cancelled and dead runs under `retention`, an errand's `withRetention` and `deadRetention`,
+also for the runs of a schedule; `dropPayloadOnFinish`; a strict errand beside a pending-only one; `statsByKind`
+per kind, without kinds that have only finished runs; and `runDue` on the store. The testkit's own tests add real-codec encode/decode, DST and missed-policy vectors. A new
 store should pass the shared suite and then its own backend-specific tests.
 
 ## Integration tests against MongoDB
@@ -175,9 +184,12 @@ store should pass the shared suite and then its own backend-specific tests.
 sbt "it/testOnly *"
 ```
 
-`ConformanceSuite` runs there on both servers and in both key scopes. `MongoGuaranteesItSpec` checks what only a real
-server can show: that a worker cannot claim a run a transaction has touched, that a failed claim does not lose the ones
-before it, and that `findByKey` uses its index. `TxContextCompileSpec` holds the code that must not compile.
+`ConformanceSuite` runs there on both servers, in both key scopes and with a short retention, `deadRetention` and
+`dropPayloadOnFinish`. `MongoErrandsItSpec` also races fifty enqueues of one id against a worker, replaces the 0.1
+`unique_key_active` index, and reads the raw documents that `deadRetention` and `dropPayloadOnFinish` write.
+`MongoGuaranteesItSpec` checks what only a real server can show: that a worker cannot claim a run a transaction has
+touched, whether it was enqueued again by key or by id, that a failed claim does not lose the ones before it, and
+that `findByKey` uses its index. `TxContextCompileSpec` holds the code that must not compile.
 
 The `it` module compiles on the next Scala version (`3.10`) against the library compiled by 3.9, so macro/inline behaviour seen by newer compilers is exercised. The JMH benchmark is
 in `benchmarks`; it is not a pass/fail test.

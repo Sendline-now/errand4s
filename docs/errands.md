@@ -168,13 +168,13 @@ promised. There is no priority field.
 | `runner.reclaimEvery` | 30 seconds |
 | `runner.missedGrace` | 1 minute |
 | `runner.shutdownGrace` | 30 seconds |
-| `retention` (done/cancelled) | 7 days |
+| `retention` (done/cancelled) | 7 days, or the errand's `withRetention` |
 | `deadRetention` | none — dead runs stay until deleted manually or cancelled |
 | `dropPayloadOnFinish` | false |
 | `keyScope` | `KeyScope.Pending` |
 
 An empty errand name, a name with leading or trailing whitespace, a negative `retention`/`deadRetention`,
-`attempts < 1`, a negative `after` or a non-positive lease is an error; [Errors](errors.md#validation) lists which.
+`attempts < 1`, a negative `after`, a non-positive lease or a handler `timeout`/`lease` below one millisecond is an error; [Errors](errors.md#validation) lists which.
 A zero retention is accepted (the TTL monitor may delete the document at its next pass). Duplicate handler
 names and non-positive concurrency are rejected when building a Runner. See [Runner](runner.md),
 [Schedules](schedules.md) and [Keys](keys.md).

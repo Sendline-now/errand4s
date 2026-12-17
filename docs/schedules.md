@@ -150,7 +150,8 @@ runs stay. Changing an errand's payload schema should use a new errand name as u
 ## Caveats
 
 * The occurrence replay above relies on the deterministic occurrence document still being present. A terminal run
-  is deleted by TTL after `retention` (seven days by default). If a process claims a `pendingWindow`, inserts its
+  is deleted by TTL after `retention` (seven days by default, or the errand's `withRetention`, which a schedule
+  copies to each of its runs). If a process claims a `pendingWindow`, inserts its
   occurrences and is gone for longer than retention before another copy finalises the window, replayed
   `$setOnInsert` could insert an occurrence document that TTL already deleted. Normally the window is finalised on
   the very next tick, so this requires a crash that leaves a window stale beyond the whole retention. It is a

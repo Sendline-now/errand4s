@@ -83,7 +83,8 @@ def cancel(id: RunId)(using Effect[F]): F[Change]
 * unknown id: `NotFound`.
 
 A cancelled run is never retried. Cancelling one occurrence of a schedule does not cancel the schedule or its
-other occurrences. Cancelled runs get `expiresAt = now + retention`; `done` runs get their expiry at finish.
+other occurrences. Cancelled runs get `expiresAt = now + retention` (the errand's `withRetention` when it has one);
+`done` runs get their expiry at finish.
 
 ## `stats`
 

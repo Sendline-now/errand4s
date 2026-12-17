@@ -43,7 +43,8 @@ nor an effect library.
 * **Schedules.** `Cron` in an explicitly required zone with a documented DST policy, and `Every(interval)` on
   elapsed time for frequent jobs. Missed runs are `Skip | Once | All`, with `Once` as default.
 * **Keys.** By default a key is unique only among pending runs, so an edit that arrives while the old run
-  executes still queues a fresh run. Strict pending-and-running scope is an explicit store setting.
+  executes still queues a fresh run. The strict pending-and-running scope is a store setting or a setting of one
+  errand. A caller-chosen id makes an enqueue idempotent: the same id is queued once.
 * **Operations.** List dead letters, retry one, cancel a run, inspect a run and read queue stats.
   `findByKey`, `pending`, `running`, `schedules`, `statsByKind` and `retryAllDead` cover the common operator questions.
 * **Small surfaces for the two sides.** `ErrandPosting[F, Tx]` exposes only posting/scheduling, while
@@ -143,7 +144,9 @@ errands.enqueueAuto(refreshFeed(feed), after = 1.hour, key = s"feed:${feed.id}")
 
 By default a second enqueue with the same errand name and key returns the existing pending run instead of adding
 another one. A running run does not block a fresh pending run, so edits arriving while the handler works are not
-lost. `KeyScope.PendingAndRunning` is the strict mode. More in [Keys](docs/keys.md).
+lost. `KeyScope.PendingAndRunning` is the strict mode. An id of your own, as in
+`errands.enqueueAuto(sendLetter(letter), id = RunId(s"letter:${letter.id}"))`, is queued once however often it is
+enqueued, and the answer tells the state of the existing run. More in [Keys](docs/keys.md).
 
 ### Retries and handlers
 
@@ -181,7 +184,8 @@ for
 yield (dead, stats)
 ```
 
-Dead runs have no TTL; done and cancelled runs expire after seven days. More in [Operations](docs/operations.md).
+Dead runs stay unless the store sets `deadRetention`; done and cancelled runs expire after seven days, or after the
+errand's `withRetention`. More in [Operations](docs/operations.md).
 
 ### Tests without a server
 

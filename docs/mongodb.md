@@ -6,7 +6,7 @@
 `errand4s-mongo4s` module owns the drivers, the documents, the indexes and the compare-and-set operations.
 
 ```scala
-val config = MongoErrandsConfig()
+val config = MongoErrandsConfig.default
   .withRetention(7.days)
   .withDeadRetention(30.days)
   .withDropPayloadOnFinish
@@ -17,10 +17,12 @@ val store: MongoErrands[IO, CatsStream[IO]] =
 
 `create` is effectful: it sends `hello`, checks the server version, creates the indexes and returns the store.
 `MongoErrands[F, S]` extends `Errands[F, ClientSession]`; its `Encoded` type is `org.bson.BsonValue`.
-The same settings can also be passed as named arguments to `create`. A negative `retention` or `deadRetention`
-throws `InvalidConfiguration`. `retention = 0` is accepted: TTL may remove a finished or cancelled run at its next
-pass, and `deadRetention = None` (the default) keeps dead runs forever. `withDropPayloadOnFinish` removes the
-payload from a `done` document; the id, state and timestamps remain until retention.
+`MongoErrandsConfig` has a private constructor: start from `MongoErrandsConfig.default` and change one setting per
+`with…` method, so a later setting does not break your code. The same settings can also be passed as named
+arguments to `create`. A negative `retention` or `deadRetention`, or an empty collection name, throws
+`InvalidConfiguration`. `retention = 0` is accepted: TTL may remove a finished or cancelled run at its next pass.
+Without `withDeadRetention` (the default) dead runs stay until an operator removes them. `withDropPayloadOnFinish`
+removes the payload from a `done` document; the id, state and timestamps remain until retention.
 
 * [Requirements](#requirements)
 * [Collections and documents](#collections-and-documents)
@@ -60,6 +62,8 @@ A run document:
   "maxAttempts": 8,
   "retry": { "kind": "exponential", "initialMs": 60000, "factor": 2.0, "maxMs": 21600000, "jitter": 0.5 },
   "leaseToken": 0,
+  "retentionMillis": 604800000,
+  "nonce": "0193d1e2-7f3a-7c44-9d1e-2b7a90c3e811",
   "enqueues": 1,
   "key": "feed:42"
 }
@@ -76,10 +80,13 @@ A run document:
 | `attempts`, `maxAttempts`, `retry` | the snapshot: attempts is incremented on claim; the retry policy is stored with the run |
 | `leaseToken` | 0 from creation, incremented on every claim; never reused |
 | `key` | optional dedupe key |
-| `enqueues` | on a run with a key: how often it was enqueued while it waited, the first time included |
+| `strictKey` | the key again, written only by an errand in `KeyScope.PendingAndRunning`; covered by `unique_key_strict` |
+| `retentionMillis` | how long the run is kept after it finishes or is cancelled: the errand's `withRetention`, else the store's `retention` |
+| `nonce` | a random value written by the enqueue that created the document; an enqueue that reads back its own nonce created the run |
+| `enqueues` | how often the run was enqueued while the document existed, the first time included |
 | `owner`, `leaseUntil`, `startedAt` | only while running; `owner` is `hostname:pid:random`, for debugging |
 | `lastError` | `{ kind, message }` for a failure/abandoned/cancelled reason; kept in the database, not in default logs |
-| `finishedAt`, `expiresAt` | done/cancelled have both; dead has `finishedAt` and no expiry; `expiresAt` is the TTL field |
+| `finishedAt`, `expiresAt` | done/cancelled have both; dead has `finishedAt`, and `expiresAt` only when `deadRetention` is set; `expiresAt` is the TTL field |
 
 A schedule document:
 
@@ -92,6 +99,7 @@ A schedule document:
   "missed": "once",
   "retry": { "kind": "exponential", "initialMs": 60000, "factor": 2.0, "maxMs": 21600000, "jitter": 0.5 },
   "maxAttempts": 8,
+  "retentionMillis": 3600000,
   "nextAt": { "$date": "2026-12-21T04:00:00.000Z" },
   "pendingWindow": {
     "from": { "$date": "2026-12-14T04:00:00.000Z" },
@@ -101,11 +109,12 @@ A schedule document:
 }
 ```
 
-`pendingWindow` is absent except while an advance is in flight. An `Every` rule is
+`pendingWindow` is absent except while an advance is in flight. `retentionMillis` is there only when the errand
+sets `withRetention`; each occurrence gets it, or the store's `retention` without it. An `Every` rule is
 `{ "kind": "every", "intervalMs": 300000 }`. `zone` is the IANA id, never an offset. `_id` is the schedule id.
 
 `MongoErrands` exposes `database`, `runsCollectionName`, `schedulesCollectionName`, `keyScope`, `retention`,
-`supportsTransactions` and `maxWireVersion` as vals. `database` is the mongo4s `MongoDatabase[F, S]`, so
+`deadRetention`, `dropPayloadOnFinish`, `supportsTransactions` and `maxWireVersion` as vals. `database` is the mongo4s `MongoDatabase[F, S]`, so
 `database.underlying` reaches the driver.
 
 ## Payload codecs
@@ -147,19 +156,26 @@ document.
   `take` tries expired leases first only when `includeExpired` is true, then pending runs.
 * **`extend`** — filter `{_id, state: "running", leaseToken}`; set `leaseUntil = $$NOW + by`. Expiry is not in
   the filter.
-* **`finish`** — the same token filter; set `done`, `finishedAt = $$NOW`, `expiresAt = $$NOW + retention`, unset
-  `owner`, `leaseUntil`.
+* **`finish`** — the same token filter; set `done`, `finishedAt = $$NOW`, `expiresAt = $$NOW + retentionMillis`, unset
+  `owner`, `leaseUntil`, and `payload` with `dropPayloadOnFinish`.
 * **`fail`** — the same filter; `retryIn = Some(d)` sets pending and `runAt = $$NOW + d`, clears the lease and
-  stores `lastError`; `None` sets dead with `finishedAt`, `lastError`, no expiry.
+  stores `lastError`; `None` sets dead with `finishedAt` and `lastError`, and `expiresAt = $$NOW + deadRetention`
+  only when `deadRetention` is set.
 * **`returnNow`** — the same filter; pending, `runAt = $$NOW`, unset lease fields, and
   `attempts = max(0, attempts - 1)` in the same pipeline.
 * **`reap`** — one `updateMany` for expired running runs with `attempts >= maxAttempts` whose name is in the
-  known set; becomes dead with `lastError.kind = "abandoned"`.
+  known set; becomes dead with `lastError.kind = "abandoned"`, with the same `expiresAt` rule as `fail`. No
+  `onDead` callback runs for these runs; `RunnerEvent.Abandoned(count)` reports them.
 * **`actionable`** — one `distinct("name", ...)` over pending due runs (and, when `includeExpired`, expired running
   runs), using a literal server-time date fetched by `now`.
 * **Enqueue** — one `findOneAndUpdate(..., upsert: true)` with an aggregation-pipeline update. `createdAt = $$NOW`
-  and `runAt = $$NOW + afterMs` are computed by the server. Without a key the filter is the fresh `_id`; with a key
-  it matches the run allowed by `KeyScope` on `(name, key)`. An existing match only has its `enqueues` incremented; a new document is seeded by `$cond` on the absence of `createdAt`, including `_id = newId`. The increment makes a claim of the run wait for the commit of the transaction around the enqueue.
+  and `runAt = $$NOW + afterMs` are computed by the server. Without a key the filter is the `_id`, fresh or chosen
+  by the caller; with a key it matches the run allowed by `KeyScope` on `(name, key)`. Every field is written with
+  `$cond` on the absence of `createdAt`, so a matched document keeps all its values and only has its `enqueues`
+  incremented, while a new one gets the new values and the call's `nonce`. The call created the run if and only if
+  the returned document carries its own nonce. With both a caller id and a key, the id is tried first with a plain
+  update of `enqueues`; only when no document has that id does the keyed upsert run. The increment makes a claim
+  of the run wait for the commit of the transaction around the enqueue.
 * **`cancel`** — one conditional `findOneAndUpdate` by `_id` from pending/running/dead to cancelled with
   `finishedAt` and `expiresAt`. Changing state out of running invalidates the token.
 * **`retryDead`** — one conditional `findOneAndUpdate` from dead to pending, `attempts = 0`, `runAt = $$NOW`,
@@ -195,7 +211,7 @@ BSON values (no expression parsing).
 | `dead_by_name` | `{state: 1, name: 1, finishedAt: -1, _id: 1}` | `{state: "dead"}` | dead-letter listing for one errand name |
 | `expiresAt` | `{expiresAt: 1}`, `expireAfterSeconds: 0` | none | TTL delete of done/cancelled after `retention`, and dead after `deadRetention` when set |
 | `unique_key_pending` | `{name: 1, key: 1}` unique | `{state: "pending", key: {$exists: true}}` | default key scope |
-| `unique_key_active` | `{name: 1, key: 1}` unique | `{state: {$in: ["pending", "running"]}, key: {$exists: true}}` | strict key scope; created instead of the previous one |
+| `unique_key_strict` | `{name: 1, strictKey: 1}` unique | `{state: {$in: ["pending", "running"]}, strictKey: {$exists: true}}` | strict key scope |
 | `by_key` | `{name: 1, key: 1, createdAt: -1, _id: -1}` | `{key: {$exists: true}}` | `findByKey`; it holds finished runs with a key too, until the TTL removes them |
 | `nextAt` (schedules) | `{nextAt: 1}` | none | due schedules |
 | `_id_` | built in | | by-id operations |
@@ -203,11 +219,12 @@ BSON values (no expression parsing).
 Both `unique_key_pending` and `unique_key_strict` are created. The first enforces pending-only keys; the second
 uses the separate `strictKey` field that only a run with `KeyScope.PendingAndRunning` writes, so one errand can
 be strict while others in the same collection keep pending-only keys. The global `keyScope` is the default for
-errands without `.withKeyScope(...)`. Collections from 0.1 still carrying `unique_key_active` must drop that
-index first; startup reports `IndexConflict` instead of silently keeping the old semantics. The indexes of the
-queue contain only live work, so completed history does not slow it. TTL is asynchronous (the monitor runs about once a minute);
-correctness never depends on TTL having run because the partial indexes exclude completed runs anyway. Dead
-documents have no `expiresAt` and stay.
+errands without `.withKeyScope(...)`. A collection from 0.1 in the strict scope has the index `unique_key_active`;
+`create` builds the two new indexes beside it and then drops it (see
+[COMPATIBILITY.md](../COMPATIBILITY.md#migration-from-010)). The indexes of the queue contain only live work, so
+completed history does not slow it. TTL is asynchronous (the monitor runs about once a minute); correctness never
+depends on TTL having run because the partial indexes exclude completed runs anyway. Dead documents have an
+`expiresAt` only when `deadRetention` is set; otherwise they stay.
 
 `MongoErrands.create` calls `createIndex` for every index. A same-name index with conflicting options makes the
 driver reject the create; the store does not quietly continue with weaker uniqueness.
@@ -268,11 +285,11 @@ The compatibility rules for rolling deployments:
 
 Two expected operations must not turn into an aborted transaction:
 
-* an enqueue with a key that already has a matching run is a matched pipeline upsert returning the existing
-  document, not an insert followed by a caught `DuplicateKey`;
+* an enqueue with a key that already has a matching run, or with an id that already exists, is a matched update
+  returning the existing document, not an insert followed by a caught `DuplicateKey`;
 * a schedule tick writes occurrences with `$setOnInsert`, so replaying after a crash is a matched update.
 
-A race between two concurrent upserts of the same new key can still produce a duplicate-key/write conflict. It is
+A race between two concurrent upserts of the same new key or id can still produce a duplicate-key/write conflict. It is
 handled outside a transaction by repeating the enqueue, up to ten times, and inside `client.withTransaction` it is left to
 the driver's transaction retry (the body runs again). `MongoError` from mongo4s is not caught and swallowed by the
 store beyond the cases explicitly documented here. See [Errors](errors.md).
