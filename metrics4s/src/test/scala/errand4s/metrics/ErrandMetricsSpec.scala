@@ -87,4 +87,14 @@ final class ErrandMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         testkit.value(metrics.attempts.definition, ErrandLabel("account-pass")) shouldBe Some(0.0)
         testkit.histogram(metrics.runDuration.definition, ErrandLabel("account-pass")).map(_.count) shouldBe Some(1L)
     }
+
+    "count abandoned runs as one unlabelled total when the other metrics carry the errand label" in {
+      val testkit       = MetricsTestkit()
+      given Metrics[IO] = testkit.metrics[IO]
+      for
+        metrics <- ErrandMetrics.create[IO](List("letter"))
+        _       <- metrics.observer.onEvent(RunnerEvent.Abandoned(2))
+        _       <- metrics.observer.onEvent(RunnerEvent.Abandoned(1))
+      yield testkit.value(ErrandMetricDefinitions.abandoned) shouldBe Some(3.0)
+    }
   }
