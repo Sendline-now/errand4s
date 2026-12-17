@@ -55,6 +55,25 @@ final class ErrandMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         dead shouldBe Some(0.0)
     }
 
+    "read the database gauges per errand through statsByKind, with zero for an errand that has nothing" in {
+      val testkit       = MetricsTestkit()
+      given Metrics[IO] = testkit.metrics[IO]
+      val errands       = InMemoryErrands[IO, Any](ManualClock())
+      val names         = List("probe", "idle")
+      val labels        = ErrandMetrics.errandLabels(names)
+      for
+        _           <- errands.enqueueAuto(Errand[String]("probe")("one"))
+        _           <- errands.enqueueAuto(Errand[String]("probe")("two"))
+        pair        <- ErrandGauges.observe[IO, InMemoryTx[Any]](errands, names).allocate
+        (_, release) = pair
+        probe        = testkit.value(ErrandMetricDefinitions.ready.labelled(using labels), ErrandLabel("probe"))
+        idle         = testkit.value(ErrandMetricDefinitions.ready.labelled(using labels), ErrandLabel("idle"))
+        _           <- release
+      yield
+        probe shouldBe Some(2.0)
+        idle shouldBe Some(0.0)
+    }
+
     "map Runner events through its observer" in {
       val testkit       = MetricsTestkit()
       given Metrics[IO] = testkit.metrics[IO]
