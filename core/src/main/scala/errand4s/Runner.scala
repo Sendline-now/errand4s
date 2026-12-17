@@ -114,7 +114,7 @@ final class Runner[F[*], E] private (
               case Left(_)        => F.unit
               case Right(payload) =>
                 val run = Run(claim.id, claim.name, payload, claim.attempt, claim.maxAttempts, claim.enqueuedAt, claim.startedAt)
-                F.handleErrorWith(F.suspend(notify(run, failure)))(_ => F.unit)
+                F.suspend(notify(run, failure))
     new Runner(
       errands,
       handlers :+ bound,
@@ -478,8 +478,13 @@ final class Runner[F[*], E] private (
       case Some(delay) => RunnerEvent.Retried(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, delay, errorClass)
       case None        => RunnerEvent.Dead(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, failure.kind, errorClass)
     val leaseDuration      = handler.lease.getOrElse(lease)
-    val afterAccepted      = if retryIn.isEmpty then F.suspend(handler.onDead(claim, failure)) else F.unit
+    val afterAccepted      = if retryIn.isEmpty then callOnDead(state, handler, claim, failure) else F.unit
     persistAndRecord(state, claim, errands.fail(claim, failure, retryIn), event, leaseDuration, afterAccepted)
+
+  private def callOnDead(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], failure: Failure)(using F: Effect[F]): F[Unit] =
+    F.handleErrorWith(F.suspend(handler.onDead(claim, failure))) { error =>
+      notify(state, RunnerEvent.OnDeadFailed(claim.name, claim.id, error.getClass.getName))
+    }
 
   private def notify(state: RunnerState[F, E], event: RunnerEvent)(using F: Effect[F]): F[Unit] =
     F.foreach(state.observers) { observer =>
