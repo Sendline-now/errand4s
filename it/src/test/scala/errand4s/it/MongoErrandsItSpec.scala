@@ -1,0 +1,259 @@
+package errand4s.it
+
+import java.util.concurrent.atomic.AtomicInteger
+
+import scala.concurrent.duration.*
+
+import org.bson.BsonValue
+import cats.effect.IO
+import cats.effect.testing.scalatest.AsyncIOSpec
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.wordspec.AsyncWordSpec
+
+import mongo4s.{MongoClient, MongoDatabase}
+import mongo4s.bson.direct.WireCodec
+import mongo4s.cats.{CatsStream, MongoClientResource}
+
+import errand4s.*
+import errand4s.mongo.{MongoErrands, MongoInstances}
+
+import errand4s.cats.CatsInstances.given
+import mongo4s.cats.CatsInstances.given
+import errand4s.mongo.MongoInstances.given
+
+final case class Letter(to: String, template: String) derives WireCodec
+
+abstract class MongoErrandsItSpec(server: String, mongoUrl: => String) extends AsyncWordSpec, AsyncIOSpec, Matchers:
+
+  private def withStore[A](
+      keyScope: KeyScope = KeyScope.Pending
+  )(run: (MongoClient[IO, CatsStream[IO]], MongoDatabase[IO, CatsStream[IO]], MongoErrands[IO, CatsStream[IO]]) => IO[A]): IO[A] =
+    val databaseName = s"errand4s_it_${RunIds.newId().value.take(8)}"
+    MongoClientResource.fromConnectionString[IO](mongoUrl).use { client =>
+      client.getDatabase(databaseName).flatMap { database =>
+        MongoErrands.create[IO, CatsStream[IO]](database, keyScope = keyScope).flatMap { errands =>
+          run(client, database, errands).guaranteeCase { case _ =>
+            database.drop
+          }
+        }
+      }
+    }
+
+  private val letter: Errand[Letter] =
+    Errand[Letter]("send-letter").retry(Backoff.exponential(1.second), attempts = 3)
+
+  s"MongoErrands on $server" should {
+    "round-trip a WireCodec payload, compute after with server time and keep dollar strings literal" in {
+      val payload = Letter("$state", "$$secret-$100")
+      withStore() { (_, _, errands) =>
+        for
+          enqueued  <- errands.enqueueAuto(letter(payload), after = 150.millis, key = "$100-key")
+          _         <- errands.take(10, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false).map(taken => taken shouldBe empty)
+          duplicate <- errands.enqueueAuto(letter(payload), key = "$100-key")
+          _          = duplicate shouldBe Enqueued.AlreadyQueued(enqueued.id)
+          _         <- IO.sleep(250.millis)
+          taken     <- errands.take(10, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false)
+          _          = taken.map(_.id) shouldBe List(enqueued.id)
+          decoded    = summon[Codec[Letter, BsonValue]].decode(taken.head.payload)
+          _          = decoded shouldBe Right(payload)
+          _         <- errands.finish(taken.head)
+          inspected <- errands.inspect(enqueued.id)
+          _          = inspected.map(_.state) shouldBe Some(RunState.Done)
+        yield succeed
+      }
+    }
+
+    "let a new pending run of the same key start while an older one is running in the default scope" in {
+      withStore() { (_, _, errands) =>
+        for
+          first        <- errands.enqueueAuto(letter(Letter("a", "one")), key = "feed:42")
+          taken        <- errands.take(1, Set("send-letter"), WorkerId("w1"), 30.seconds, includeExpired = false).map(_.head)
+          fresh        <- errands.enqueueAuto(letter(Letter("b", "two")), key = "feed:42")
+          _             = fresh shouldBe Enqueued.Queued(fresh.id)
+          _             = fresh.id should not be first.id
+          pendingAgain <- errands.enqueueAuto(letter(Letter("c", "three")), key = "feed:42")
+          _             = pendingAgain shouldBe Enqueued.AlreadyQueued(fresh.id)
+          _            <- errands.finish(taken)
+        yield succeed
+      }
+    }
+
+    "block a running key in the strict scope" in {
+      withStore(KeyScope.PendingAndRunning) { (_, _, errands) =>
+        for
+          first     <- errands.enqueueAuto(letter(Letter("a", "one")), key = "feed:42")
+          taken     <- errands.take(1, Set("send-letter"), WorkerId("w1"), 30.seconds, includeExpired = false).map(_.head)
+          duplicate <- errands.enqueueAuto(letter(Letter("b", "two")), key = "feed:42")
+          _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id)
+          _         <- errands.finish(taken)
+        yield succeed
+      }
+    }
+
+    "reclaim an expired lease with the next token and return the attempt on returnNow" in {
+      withStore() { (_, _, errands) =>
+        val once = Errand[Unit]("one").retry(Backoff.fixed(1.second), attempts = 1)
+        for
+          _          <- errands.enqueueAuto(once(()))
+          firstClaim <- errands.take(1, Set("one"), WorkerId("w1"), 1.second, includeExpired = true).map(_.head)
+          _          <- errands.returnNow(firstClaim)
+          again      <- errands.take(1, Set("one"), WorkerId("w1"), 1.second, includeExpired = true)
+          _           = again.map(_.attempt) shouldBe List(1)
+          _           = again.map(_.leaseToken) shouldBe List(2L)
+          _          <- errands.finish(again.head)
+          third      <- errands.enqueueAuto(letter(Letter("x", "y")), key = "k")
+          claim      <- errands.take(1, Set("send-letter"), WorkerId("w1"), 100.millis, includeExpired = false).map(_.head)
+          _          <- IO.sleep(200.millis)
+          reclaimed  <- errands.take(1, Set("send-letter"), WorkerId("w2"), 5.seconds, includeExpired = true)
+          _           = reclaimed.map(_.attempt) shouldBe List(2)
+          late       <- errands.finish(claim)
+          _           = late shouldBe LeaseResult.Late
+          _          <- errands.finish(reclaimed.head)
+          done       <- errands.inspect(third.id)
+          _           = done.map(_.state) shouldBe Some(RunState.Done)
+          stats      <- errands.stats
+          _           = stats.dead shouldBe 0L
+        yield succeed
+      }
+    }
+
+    "run a handler, keep the run id, and report its stats" in {
+      withStore() { (_, _, errands) =>
+        val seen   = new AtomicInteger(0)
+        val runner = Runner(errands)
+          .handle(letter) { _ =>
+            IO(seen.incrementAndGet(): Unit).map(_ => ())
+          }
+          .pollEvery(30.millis)
+          .reclaimEvery(100.millis)
+        for
+          id    <- errands.enqueueAuto(letter(Letter("to", "welcome"))).map(_.id)
+          fiber <- runner.run.start
+          done  <- waitUntil(errands.inspect(id).map(_.exists(_.state == RunState.Done)))
+          _      = done shouldBe true
+          _     <- fiber.cancel
+          _      = seen.get() shouldBe 1
+          stats <- errands.stats
+          _      = stats.ready shouldBe 0L
+        yield succeed
+      }
+    }
+
+    "drive an Every schedule through advanceSchedules and unschedule" in {
+      withStore() { (_, _, errands) =>
+        val tick = Errand[Unit]("tick")
+        for
+          scheduleId <- errands.scheduleUnitAuto(tick, Every(80.millis), id = Some(ScheduleId("fast")))
+          _           = scheduleId shouldBe ScheduleId("fast")
+          _          <- IO.sleep(200.millis)
+          first      <- errands.advanceSchedules(Set("tick"), 50.millis)
+          _           = first shouldBe 1
+          stats      <- errands.stats
+          _           = stats.ready should be > 0L
+          removed    <- errands.unscheduleAuto(ScheduleId("fast"))
+          _           = removed shouldBe Change.Unscheduled
+          again      <- errands.unscheduleAuto(ScheduleId("fast"))
+          _           = again shouldBe Change.NotFound
+        yield succeed
+      }
+    }
+
+    "fail a transactional enqueue on a standalone server with a clear error and still auto-commit outside one" in {
+      val databaseName = s"errand4s_it_${RunIds.newId().value.take(8)}"
+      MongoClientResource.fromConnectionString[IO](mongoUrl).use { client =>
+        client.getDatabase(databaseName).flatMap { database =>
+          MongoErrands
+            .create[IO, CatsStream[IO]](database)
+            .flatMap { errands =>
+              val transaction = new TxContext[com.mongodb.reactivestreams.client.ClientSession]:
+                def transaction: Option[com.mongodb.reactivestreams.client.ClientSession] =
+                  Some(null)
+              for
+                _     <- errands.enqueueAuto(letter(Letter("ok", "auto-commit")))
+                taken <- errands.take(10, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false)
+                _      = taken.size shouldBe 1
+                _     <- errands.finish(taken.head)
+                _     <-
+                  if errands.supportsTransactions then IO.unit
+                  else
+                    errands
+                      .enqueue(letter(Letter("no", "transaction")))(using
+                        summon[Effect[IO]],
+                        summon[Codec[Letter, BsonValue]],
+                        transaction,
+                      )
+                      .attempt
+                      .map { failed =>
+                        failed.isLeft shouldBe true
+                        failed.left.toOption.flatMap(error => Option(error.getMessage)).getOrElse("") should include("replica set")
+                      }
+              yield succeed
+            }
+            .guaranteeCase(_ => database.drop)
+        }
+      }
+    }
+
+    "join client.withTransaction on a replica set and roll back with it" in {
+      withStore() { (client, _, errands) =>
+        if !errands.supportsTransactions then
+          val transaction = new TxContext[com.mongodb.reactivestreams.client.ClientSession]:
+            def transaction: Option[com.mongodb.reactivestreams.client.ClientSession] = Some(null)
+          errands
+            .enqueue(letter(Letter("no", "transaction")))(using
+              summon[Effect[IO]],
+              summon[Codec[Letter, BsonValue]],
+              transaction,
+            )
+            .attempt
+            .map { failed =>
+              failed.left.toOption.map(_.getClass.getSimpleName) shouldBe Some("TransactionsUnavailable")
+            }
+        else
+          for
+            committed  <- client.withTransaction {
+                            errands.enqueue(letter(Letter("commit", "welcome")))
+                          }
+            _           = committed shouldBe Enqueued.Queued(committed.id)
+            taken      <- errands.take(10, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false)
+            _           = taken.map(_.id) shouldBe List(committed.id)
+            _          <- errands.finish(taken.head)
+            rolledBack <- client.withTransaction {
+                            errands.enqueue(letter(Letter("rollback", "welcome"))) *>
+                              IO.raiseError[Unit](new RuntimeException("rollback"))
+                          }.attempt
+            _           = rolledBack.isLeft shouldBe true
+            remaining  <- errands.take(10, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false)
+            _           = remaining shouldBe empty
+          yield succeed
+      }
+    }
+
+    "reject a KeyScope change while the other unique index still exists" in {
+      val databaseName = s"errand4s_it_${RunIds.newId().value.take(8)}"
+      MongoClientResource.fromConnectionString[IO](mongoUrl).use { client =>
+        client.getDatabase(databaseName).flatMap { database =>
+          MongoErrands
+            .create[IO, CatsStream[IO]](database, keyScope = KeyScope.Pending)
+            .flatMap { _ =>
+              MongoErrands.create[IO, CatsStream[IO]](database, keyScope = KeyScope.PendingAndRunning).attempt.map { result =>
+                result.left.toOption.map(_.getClass.getSimpleName) shouldBe Some("IndexConflict")
+              }
+            }
+            .guaranteeCase(_ => database.drop)
+        }
+      }
+    }
+  }
+
+  private def waitUntil(condition: IO[Boolean], attempts: Int = 100): IO[Boolean] =
+    condition.flatMap {
+      case true  => IO.pure(true)
+      case false =>
+        if attempts <= 0 then IO.pure(false)
+        else IO.sleep(30.millis) *> waitUntil(condition, attempts - 1)
+    }
+
+final class StandaloneMongoItSpec extends MongoErrandsItSpec("a standalone server", MongoServer.standalone)
+
+final class ReplicaSetMongoItSpec extends MongoErrandsItSpec("a replica set", MongoServer.replicaSet)

@@ -1,0 +1,76 @@
+import sbt.*
+
+object Dependencies {
+
+  object Versions {
+    val scala3     = "3.9.0"
+    val scala3Next = "3.10.1"
+
+    val mongo4s   = "7.1.0"
+    val metrics4s = "2.1.0"
+    val logging4s = "7.2.0"
+
+    val catsEffect3       = "3.7.1"
+    val catsEffectTesting = "1.8.0"
+
+    val zio = "2.1.27"
+
+    val kyo = "1.0.0-RC7"
+
+    val rapid = "2.10.0"
+
+    val testcontainers = "2.0.5"
+
+    val scalatest = "3.2.20"
+  }
+
+  object Mongo4s {
+    val core  = "now.sendline" %% "mongo4s-core"  % Versions.mongo4s
+    val cats  = "now.sendline" %% "mongo4s-cats"  % Versions.mongo4s
+    val zio   = "now.sendline" %% "mongo4s-zio"   % Versions.mongo4s
+    val kyo   = "now.sendline" %% "mongo4s-kyo"   % Versions.mongo4s
+    val rapid = "now.sendline" %% "mongo4s-rapid" % Versions.mongo4s
+  }
+
+  object Metrics4s {
+    val core       = "now.sendline" %% "metrics4s-core"       % Versions.metrics4s
+    val cats       = "now.sendline" %% "metrics4s-cats"       % Versions.metrics4s
+    val prometheus = "now.sendline" %% "metrics4s-prometheus" % Versions.metrics4s
+    val grafana    = "now.sendline" %% "metrics4s-grafana"    % Versions.metrics4s
+    val testkit    = "now.sendline" %% "metrics4s-testkit"    % Versions.metrics4s
+  }
+
+  object Logging4s {
+    val core = "now.sendline" %% "logging4s-core" % Versions.logging4s
+    val cats = "now.sendline" %% "logging4s-cats" % Versions.logging4s
+  }
+
+  object Cats {
+    val catsEffect3        = "org.typelevel" %% "cats-effect"                   % Versions.catsEffect3
+    val catsEffect3Testing = "org.typelevel" %% "cats-effect-testing-scalatest" % Versions.catsEffectTesting
+  }
+
+  object Zio {
+    val zio = "dev.zio" %% "zio" % Versions.zio
+  }
+
+  object Kyo {
+    val kyoCore = ("io.getkyo" %% "kyo-core" % Versions.kyo).excludeAll(ExclusionRule("org.openjdk.jmh"))
+    val kyoData = ("io.getkyo" %% "kyo-data" % Versions.kyo).excludeAll(ExclusionRule("org.openjdk.jmh"))
+  }
+
+  object Rapid {
+    val rapidCore = "com.outr" %% "rapid-core" % Versions.rapid
+  }
+
+  object IntegrationTesting {
+    val testcontainersMongo = "org.testcontainers" % "testcontainers-mongodb" % Versions.testcontainers % Test
+  }
+
+  object Testing {
+    val scalatest = "org.scalatest" %% "scalatest" % Versions.scalatest % Test
+
+    val all: Seq[ModuleID] = Seq(scalatest)
+  }
+
+}

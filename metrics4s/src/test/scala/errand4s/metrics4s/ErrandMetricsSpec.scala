@@ -1,0 +1,76 @@
+package errand4s.metrics4s
+
+import scala.concurrent.duration.*
+
+import cats.effect.IO
+import cats.effect.testing.scalatest.AsyncIOSpec
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.wordspec.AsyncWordSpec
+
+import metrics4s.Metrics
+import metrics4s.testkit.MetricsTestkit
+
+import errand4s.Errand
+import errand4s.{RunId, RunnerEvent}
+import errand4s.testkit.{InMemoryErrands, InMemoryTx, ManualClock}
+
+import errand4s.cats.CatsInstances.given
+import metrics4s.runtime.cats.CatsInstances.given
+import errand4s.testkit.InMemoryInstances.given
+
+final class ErrandMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
+  "ErrandMetrics" should {
+    "register counters and a histogram and record through them" in {
+      val testkit       = MetricsTestkit()
+      given Metrics[IO] = testkit.metrics[IO]
+      for
+        metrics <- ErrandMetrics.create[IO]
+        _       <- metrics.recordAttempt()
+        _       <- metrics.recordRetry()
+        _       <- metrics.recordLeaseLoss()
+        _       <- metrics.recordRun(50.millis)
+      yield
+        testkit.value(ErrandMetricDefinitions.attempts) shouldBe Some(1.0)
+        testkit.value(ErrandMetricDefinitions.retries) shouldBe Some(1.0)
+        testkit.value(ErrandMetricDefinitions.leaseLosses) shouldBe Some(1.0)
+        testkit.value(ErrandMetricDefinitions.runs) shouldBe Some(1.0)
+        testkit.histogram(ErrandMetricDefinitions.runDuration).map(_.count) shouldBe Some(1L)
+    }
+
+    "read the database gauges at scrape time through the store" in {
+      val testkit       = MetricsTestkit()
+      given Metrics[IO] = testkit.metrics[IO]
+      val clock         = ManualClock()
+      val errands       = InMemoryErrands[IO, Any](clock)
+      for
+        _           <- errands.enqueueAuto(Errand[String]("probe")("payload"))
+        allocated    = ErrandGauges.observe[IO, InMemoryTx[Any]](errands)
+        pair        <- allocated.allocate
+        (_, release) = pair
+        ready        = testkit.value(ErrandMetricDefinitions.ready)
+        dead         = testkit.value(ErrandMetricDefinitions.dead)
+        _           <- release
+      yield
+        ready shouldBe Some(1.0)
+        dead shouldBe Some(0.0)
+    }
+
+    "map Runner events through its observer" in {
+      val testkit       = MetricsTestkit()
+      given Metrics[IO] = testkit.metrics[IO]
+      for
+        metrics <- ErrandMetrics.create[IO]
+        observer = metrics.observer
+        _       <- observer.onEvent(RunnerEvent.Claimed("letter", RunId("id"), 1, 3))
+        _       <- observer.onEvent(RunnerEvent.Retried("letter", RunId("id"), 1, 3, 5.millis, 1.second))
+        _       <- observer.onEvent(RunnerEvent.Done("letter", RunId("id"), 2, 3, 7.millis))
+        _       <- observer.onEvent(RunnerEvent.Dead("letter", RunId("id"), 2, 3, 9.millis, errand4s.FailureKind.Handler))
+        _       <- observer.onEvent(RunnerEvent.LeaseLost("letter", RunId("id"), 2, 3))
+      yield
+        testkit.value(ErrandMetricDefinitions.attempts) shouldBe Some(1.0)
+        testkit.value(ErrandMetricDefinitions.retries) shouldBe Some(1.0)
+        testkit.value(ErrandMetricDefinitions.runs) shouldBe Some(2.0)
+        testkit.value(ErrandMetricDefinitions.leaseLosses) shouldBe Some(1.0)
+        testkit.histogram(ErrandMetricDefinitions.runDuration).map(_.count) shouldBe Some(2L)
+    }
+  }

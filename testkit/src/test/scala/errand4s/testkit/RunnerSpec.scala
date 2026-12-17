@@ -1,0 +1,242 @@
+package errand4s.testkit
+
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+
+import scala.concurrent.duration.*
+
+import cats.effect.IO
+import cats.effect.testing.scalatest.AsyncIOSpec
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.wordspec.AsyncWordSpec
+
+import errand4s.*
+
+import errand4s.cats.CatsInstances.given
+import errand4s.testkit.InMemoryInstances.given
+
+final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
+  import RunnerHooks.apply as hooks
+
+  private def waitUntil(condition: IO[Boolean], attempts: Int): IO[Boolean] =
+    condition.flatMap {
+      case true  => IO.pure(true)
+      case false =>
+        if attempts <= 0 then IO.pure(false)
+        else IO.sleep(10.millis) *> waitUntil(condition, attempts - 1)
+    }
+
+  "Runner" should {
+    "survive a failed poll and handle a run queued afterwards" in {
+      val clock  = ManualClock()
+      val store  = InMemoryErrands[IO, Any](clock)
+      val polls  = new AtomicInteger(0)
+      val calls  = new AtomicInteger(0)
+      val hooked = Hooked[IO, InMemoryTx[Any], Any](
+        store,
+        hooks(beforeActionable = () => IO(polls.incrementAndGet()).flatMap(n => if n == 2 then IO.raiseError(new RuntimeException("not primary")) else IO.unit)),
+      )
+      val job    = Errand[String]("poll-blip")
+      val runner = Runner(hooked).handle(job)(_ => IO(calls.incrementAndGet(): Unit)).pollEvery(20.millis)
+      for
+        fiber <- runner.run.start
+        _     <- IO.sleep(150.millis)
+        id    <- store.enqueueAuto(job("after"))
+        done  <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Done)), attempts = 200)
+        _     <- fiber.cancel
+      yield
+        done shouldBe true
+        polls.get() should be > 2
+        calls.get() shouldBe 1
+    }
+
+    "retry a failed finish write without calling the handler again" in {
+      val clock    = ManualClock()
+      val store    = InMemoryErrands[IO, Any](clock)
+      val finishes = new AtomicInteger(0)
+      val calls    = new AtomicInteger(0)
+      val hooked   = Hooked[IO, InMemoryTx[Any], Any](
+        store,
+        hooks(beforeFinish = () => IO(finishes.incrementAndGet()).flatMap(n => if n == 1 then IO.raiseError(new RuntimeException("socket closed")) else IO.unit)),
+      )
+      val job      = Errand[String]("finish-retry").retry(Backoff.fixed(0.millis), attempts = 3)
+      val runner   = Runner(hooked).handle(job)(_ => IO(calls.incrementAndGet(): Unit)).pollEvery(10.millis).reclaimEvery(20.millis)
+      for
+        id    <- store.enqueueAuto(job("x"))
+        fiber <- runner.run.start
+        done  <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Done)), attempts = 200)
+        _     <- fiber.cancel
+      yield
+        done shouldBe true
+        finishes.get() should be >= 2
+        calls.get() shouldBe 1
+    }
+
+    "drain ten instant runs faster than one per poll at concurrency one" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val calls  = new AtomicInteger(0)
+      val job    = Errand[String]("fast-drain")
+      val runner = Runner(store).handle(job)(_ => IO(calls.incrementAndGet(): Unit)).pollEvery(300.millis)
+      for
+        start <- IO.monotonic
+        _     <- (1 to 10).toList.foldLeft(IO.unit)((acc, n) => acc *> store.enqueueAuto(job(s"p$n")).void)
+        fiber <- runner.run.start
+        done  <- waitUntil(IO(calls.get() >= 10), attempts = 400)
+        end   <- IO.monotonic
+        _     <- fiber.cancel
+      yield
+        done shouldBe true
+        (end - start).toMillis should be < 1000L
+    }
+
+    "record a decoder that throws as a dead run" in {
+      val store                   = InMemoryErrands[IO, String](ManualClock())
+      val throwing                = new Codec[String, String]:
+        def encode(value: String): Either[CodecException, String]   = Right(value)
+        def decode(encoded: String): Either[CodecException, String] = throw new RuntimeException("decoder blew up")
+      given Codec[String, String] = throwing
+      val job                     = Errand[String]("throwing-decoder").retry(Backoff.fixed(0.millis), attempts = 2)
+      val runner                  = Runner(store).handle(job)(_ => IO.unit).pollEvery(10.millis)
+      for
+        id    <- store.enqueueAuto(job("x"))
+        fiber <- runner.run.start
+        dead  <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Dead)), attempts = 200)
+        state <- store.inspect(id.id)
+        _     <- fiber.cancel
+      yield
+        dead shouldBe true
+        state.flatMap(_.lastError).map(_.kind) shouldBe Some(FailureKind.Decode)
+    }
+
+    "return running work at the shutdown deadline without waiting for an uncancelable handler" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val job    = Errand[String]("uncancelable").retry(Backoff.fixed(0.millis), attempts = 1)
+      val runner = Runner(store)
+        .handle(job)(_ => IO.uncancelable(_ => IO.sleep(1.second)))
+        .pollEvery(10.millis)
+        .shutdownGrace(100.millis)
+      for
+        id      <- store.enqueueAuto(job("x"))
+        fiber   <- runner.run.start
+        running <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Running)), attempts = 200)
+        start   <- IO.monotonic
+        _       <- fiber.cancel
+        end     <- IO.monotonic
+        state   <- store.inspect(id.id)
+      yield
+        running shouldBe true
+        (end - start).toMillis should be < 600L
+        state.map(_.state) shouldBe Some(RunState.Pending)
+        state.map(_.attempts) shouldBe Some(0)
+    }
+
+    "cancel a handler when renewing its lease keeps failing" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val seen   = new AtomicReference[String]("still running")
+      val hooked = Hooked[IO, InMemoryTx[Any], Any](
+        store,
+        hooks(beforeExtend = () => IO.raiseError(new RuntimeException("lease write unreachable"))),
+      )
+      val job    = Errand[String]("extend-fails")
+      val runner = Runner(hooked)
+        .handle(job)(_ => IO.sleep(30.seconds).guaranteeCase(exit => IO(seen.set(exit.toString))))
+        .pollEvery(10.millis)
+        .lease(100.millis)
+        .shutdownGrace(100.millis)
+      for
+        id    <- store.enqueueAuto(job("x"))
+        fiber <- runner.run.start
+        _     <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Running)), attempts = 200)
+        gone  <- waitUntil(IO(seen.get() != "still running"), attempts = 200)
+        _     <- fiber.cancel
+      yield
+        gone shouldBe true
+        seen.get() should include("Canceled")
+    }
+
+    "turn a handler that exceeds its timeout into a retryable failure" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val job    = Errand[String]("timeout").retry(Backoff.fixed(0.millis), attempts = 2)
+      val runner = Runner(store)
+        .handle(job)(_ => IO.sleep(2.seconds))
+        .withHandlerTimeout(50.millis)
+        .pollEvery(10.millis)
+      for
+        id    <- store.enqueueAuto(job("x"))
+        fiber <- runner.run.start
+        dead  <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Dead)), attempts = 300)
+        state <- store.inspect(id.id)
+        _     <- fiber.cancel
+      yield
+        dead shouldBe true
+        state.map(_.attempts) shouldBe Some(2)
+        state.flatMap(_.lastError).map(_.kind) shouldBe Some(FailureKind.Handler)
+    }
+
+    "wake an idle Runner soon after a local enqueue" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val job    = Errand[String]("local-wake")
+      val runner = Runner(store)
+        .handle(job)(_ => IO.unit)
+        .pollEvery(5.seconds)
+      for
+        fiber <- runner.run.start
+        _     <- IO.sleep(100.millis)
+        id    <- store.enqueueAuto(job("x"))
+        done  <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Done)), attempts = 100)
+        _     <- fiber.cancel
+      yield done shouldBe true
+    }
+
+    "stop in bounded time when the store no longer answers" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val hooked = Hooked[IO, InMemoryTx[Any], Any](store, hooks[IO](beforeReturn = () => IO.never))
+      val job    = Errand[String]("silent-store")
+      val runner = Runner(hooked).handle(job)(_ => IO.sleep(1.minute)).pollEvery(10.millis).shutdownGrace(50.millis)
+      for
+        id      <- store.enqueueAuto(job("x"))
+        fiber   <- runner.run.start
+        running <- waitUntil(store.inspect(id.id).map(_.exists(_.state == RunState.Running)), attempts = 200)
+        took    <- fiber.cancel.timed.map(_._1)
+      yield
+        running shouldBe true
+        took.toMillis should be < 9000L
+    }
+
+    "leave no error handler behind after a poll" in {
+      val counting = new HandlerDepth(summon[Effect[IO]])
+      val polls    = new AtomicInteger(0)
+      val store    = InMemoryErrands[IO, Any](ManualClock())
+      val hooked   = Hooked[IO, InMemoryTx[Any], Any](
+        store,
+        hooks[IO](beforeActionable = () => IO(polls.incrementAndGet()).flatMap(n => IO.raiseWhen(n % 3 == 0)(RuntimeException("not primary")))),
+      )
+      val runner   = Runner(hooked).handle(Errand[String]("idle"))(_ => IO.unit).pollEvery(1.millis)
+      for
+        fiber  <- runner.run(using counting).start
+        polled <- waitUntil(IO(polls.get() >= 300), attempts = 1000)
+        depth  <- IO(counting.deepest.get())
+        _      <- fiber.cancel
+      yield
+        polled shouldBe true
+        depth should be < 20
+    }
+  }
+
+private final class HandlerDepth(inner: Effect[IO]) extends Effect[IO]:
+  private val open = new AtomicInteger(0)
+  val deepest      = new AtomicInteger(0)
+
+  private def entered[A](fa: IO[A]): IO[A] =
+    IO(deepest.accumulateAndGet(open.incrementAndGet(), (left, right) => math.max(left, right))) *> fa.guarantee(IO(open.decrementAndGet()).void)
+
+  def pure[A](a: A): IO[A]                                                = inner.pure(a)
+  def delay[A](a: => A): IO[A]                                            = inner.delay(a)
+  def map[A, B](fa: IO[A])(f: A => B): IO[B]                              = inner.map(fa)(f)
+  def flatMap[A, B](fa: IO[A])(f: A => IO[B]): IO[B]                      = inner.flatMap(fa)(f)
+  def raiseError[A](error: Throwable): IO[A]                              = inner.raiseError(error)
+  def handleErrorWith[A](fa: IO[A])(f: Throwable => IO[A]): IO[A]         = inner.handleErrorWith(entered(fa))(f)
+  def guaranteeCase[A](fa: IO[A])(finalizer: ExitCase => IO[Unit]): IO[A] = inner.guaranteeCase(entered(fa))(finalizer)
+  def race[A, B](first: IO[A], second: IO[B]): IO[Either[A, B]]           = inner.race(first, second)
+  def start[A](fa: IO[A]): IO[Fiber[IO, A]]                               = inner.start(fa)
+  override def uncancelable[A](fa: IO[A]): IO[A]                          = inner.uncancelable(fa)
+  override def sleep(duration: FiniteDuration): IO[Unit]                  = inner.sleep(duration)
