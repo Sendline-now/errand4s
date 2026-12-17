@@ -36,8 +36,8 @@ libraryDependencies ++= Seq(
 | `errand_lease_losses` | Counter | claims whose `extend`/`finish`/`fail` answered `Late` |
 | `errand_abandoned` | Counter | runs buried because their worker died on the last attempt |
 
-The definitions are unlabelled: there is no per-errand label and certainly no run id, key,
-owner, attempt number or payload. A bounded per-errand label can be added later without renaming these series.
+The definitions are unlabelled, and `ErrandMetrics.create(names)` adds one bounded `errand` label (see below). There
+is never a run id, key, owner, attempt number or payload in a label.
 Counters are exposed with `_total` by metrics4s; the definition names above omit that suffix, as metrics4s requires.
 
 ## Registering and recording
@@ -65,8 +65,9 @@ transaction body.
 For per-errand series, `ErrandMetrics.create(names)` registers the same counters and histogram with one bounded
 `errand` label. Register exactly the closed set of names the Runner handles. The result has
 `recordAttempt(errand)`, `recordRetry(errand)`, `recordRun(errand, duration)`, `recordLeaseLoss(errand)` and an
-`observer`; an event for a name outside `names` is ignored. Abandoned is a single count because the reap does
-not identify a kind. This makes a slow pass and a fast letter separate histogram series.
+`observer`; an event for a name outside `names` is ignored. `errand_abandoned` is registered beside them without
+a label and counted as one total, because the reap does not identify a kind. This makes a slow pass and a fast
+letter separate histogram series.
 
 ## Gauges read at scrape time
 
@@ -98,13 +99,16 @@ the oldest pending `runAt` separately; the partial indexes keep finished runs ou
 `dashboard.render` gives JSON for Grafana; it has two rows, and `ErrandDashboard.rows` exposes the same two
 `metrics4s.grafana.Row` values for an application's own dashboard:
 
-* **Is the queue moving?** — oldest ready age, ready, running and dead gauges;
+* **Is the queue moving?** — oldest ready age, ready, running and dead gauges, one line per errand;
 * **Processing** — rates of attempts, retries, runs, lease losses and abandoned runs, and p50/p95/p99 handler duration.
 
-The database gauges are aggregated with **`max`**, not `sum`: every copy reports the same number, and summing
-would multiply the queue length by the number of copies. Counters and histograms use `sum`/rate across targets.
-`ErrandDashboardSpec` reads the rendered JSON and asserts that no database gauge is summed. `metrics4s-grafana`
-renders the dashboard from the definitions, so a renamed metric cannot leave a stale panel behind.
+Every copy reports the same database value, so summing a gauge across pods would multiply the queue by the number
+of copies. The panels therefore take **`max by (errand)`**: the value of each errand, read once. The numbers at the
+top add those up, `sum(max by (errand) (errand_ready))`, which is the whole queue whether the gauges carry the
+`errand` label or not. The oldest ready age at the top is `max`, the oldest of all errands. Counters and histograms
+use `sum`/rate across targets. `ErrandDashboardSpec` reads the rendered JSON and checks these queries.
+`metrics4s-grafana` renders the dashboard from the definitions, so a renamed metric cannot leave a stale panel
+behind.
 
 ## Logging
 
@@ -127,10 +131,10 @@ log.shutdownReturned("send-letter", runId, 1, 8)
 Each call logs an `ErrandLogRecord(event, errand, runId, attempt, maxAttempts, durationMs, outcome, errorClass)`
 with the event name as the message. It contains no payload, key, owner or error message. Call the methods after the
 database write (or after a confirmed lost lease), never inside a transaction body. `ErrandLogging.observer` maps
-every `RunnerEvent` (`Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned`, `PollFailed`) to these
-methods; install it with `runner.observe(logging.observer)`. `claimed` is logged at debug (two info lines per
-frequent run are too much); `retry` and `dead` include `errorClass` from the event, never the error message.
-`PollFailed` logs only the error class name.
+every `RunnerEvent` (`Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned`, `OnDeadFailed`,
+`PollFailed`) to these methods; install it with `runner.observe(logging.observer)`. `claimed` is logged at debug
+(two info lines per frequent run are too much); `retry`, `dead`, `onDeadFailed` and `pollFailed` put the class name
+of the error in `errorClass`, never the error message.
 
 `DeadLetter.lastError` in the database contains the error kind and a bounded message for operators. Fetch it with
 [`inspect`](operations.md#inspect)/`deadLetters`; do not log whole `Inspected` values. A user who wants the cause

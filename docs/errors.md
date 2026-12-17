@@ -84,8 +84,8 @@ and carries a message and optional cause.
 | --- | --- |
 | `errand4s.mongo.UnsupportedMongoVersion` | `MongoErrands.create` when `hello.maxWireVersion < 17` (MongoDB older than 6.0) |
 | `errand4s.mongo.TransactionsUnavailable` | a transactional `enqueue`/`schedule`/`unschedule` on a deployment whose `hello` has no `setName` and is not `mongos`; the message names the replica-set requirement |
-| `errand4s.mongo.IndexConflict` | startup finds an existing index with a different definition, or the opposite `KeyScope` unique index is still present |
-| `mongo4s.MongoError` subtypes (e.g. `DuplicateKey`, `Failed`, `Unavailable`, `Timeout`) | driver/server failures propagated through mongo4s; the store only catches duplicate keys where documented (keyed enqueue retry, `retryDead` → `KeyConflict`) |
+| `errand4s.mongo.IndexConflict` | startup finds an existing index of the same name with a different definition |
+| `mongo4s.MongoError` subtypes (e.g. `DuplicateKey`, `Failed`, `Unavailable`, `Timeout`) | driver/server failures propagated through mongo4s; the store only catches duplicate keys where documented (enqueue retry, `retryDead` → `KeyConflict`) |
 | `errand4s.UnreadableSchedules` | a due schedule has a rule this version cannot read; the Runner reports it as `PollFailed` and goes on with the others |
 | `errand4s.HandlerTimedOut` | `Runner.withHandlerTimeout` exceeded; recorded as a retryable `Handler` failure |
 
@@ -93,7 +93,7 @@ and carries a message and optional cause.
 
 | Error | When |
 | --- | --- |
-| `errand4s.InvalidConfiguration` | thrown by `Runner.handle` for an empty errand name or `concurrent` below 1, and by `retry` for `attempts` below 1 |
+| `errand4s.InvalidConfiguration` | thrown by `Runner.handle` for an empty errand name, `concurrent` below 1, or a `timeout`/`lease` that is set and below one millisecond; by `retry` for `attempts` below 1; by the `with…` methods of `EnqueueOptions`, `HandlerOptions` and `MongoErrandsConfig` for a value out of range; raised by `runDue(maxClaims)` for a bound below 1 |
 | `errand4s.DuplicateHandler` | thrown by `Runner.handle` when the name already has a handler; it is an `InvalidConfiguration` |
 | `errand4s.InvalidBackoff` | thrown for a negative delay, a factor below 1 or a jitter outside 0..1 |
 | `IllegalArgumentException` | thrown by the Runner's settings for a duration out of range, and by `Cron` for an expression it does not support |
