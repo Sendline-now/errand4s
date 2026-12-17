@@ -1,4 +1,4 @@
-package errand4s.zio
+package errand4s.runtime.zio
 
 import scala.concurrent.duration.*
 
@@ -9,7 +9,7 @@ import zio.{Runtime, Task, Unsafe, ZIO}
 
 import errand4s.{Backoff, Effect, Errand, RunState, Runner, WorkerId}
 
-import errand4s.zio.ZioInstances.given
+import errand4s.runtime.zio.ZioInstances.given
 import errand4s.testkit.{InMemoryErrands, ManualClock}
 import errand4s.testkit.InMemoryInstances.given
 

@@ -17,9 +17,9 @@ import mongo4s.cats.{CatsStream, MongoClientResource}
 import errand4s.*
 import errand4s.mongo.MongoErrands
 
-import errand4s.cats.CatsInstances.given
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 
 final class MongoGuaranteesItSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
   private type Client   = MongoClient[IO, CatsStream[IO]]

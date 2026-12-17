@@ -12,8 +12,8 @@ import org.scalatest.wordspec.AsyncWordSpec
 
 import errand4s.*
 
-import errand4s.cats.CatsInstances.given
 import errand4s.testkit.InMemoryInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 
 final class InMemoryErrandsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
 

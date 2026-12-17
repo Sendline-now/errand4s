@@ -7,18 +7,18 @@ store additionally needs the mongo4s runtime instances for its client and reacti
 
 | Module | Effect | Import | Notes |
 | --- | --- | --- | --- |
-| `errand4s-cats` | any `F` with `cats.effect.kernel.Async` | `errand4s.cats.CatsInstances.given` | |
-| `errand4s-zio` | `zio.Task` | `errand4s.zio.ZioInstances.given` | |
-| `errand4s-kyo` | `A < (Async & Abort[Throwable])`, alias `KIO[A]` | `errand4s.kyo.KyoInstances.given` | needs JDK 25 |
-| `errand4s-rapid` | `rapid.Task` | `errand4s.rapid.RapidInstances.given` | JDK 21 or newer is better |
+| `errand4s-cats` | any `F` with `cats.effect.kernel.Async` | `errand4s.runtime.cats.CatsInstances.given` | |
+| `errand4s-zio` | `zio.Task` | `errand4s.runtime.zio.ZioInstances.given` | |
+| `errand4s-kyo` | `A < (Async & Abort[Throwable])`, alias `KIO[A]` | `errand4s.runtime.kyo.KyoInstances.given` | needs JDK 25 |
+| `errand4s-rapid` | `rapid.Task` | `errand4s.runtime.rapid.RapidInstances.given` | JDK 21 or newer is better |
 
 A Mongo application imports both the mongo4s instances (which it already needs to create `MongoClient`) and the
 `errand4s` instances for the same runtime:
 
 ```scala
-import errand4s.cats.CatsInstances.given
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 ```
 
 The testkit needs only the `errand4s` instance. See [Getting started](getting-started.md#the-three-imports).
@@ -66,7 +66,7 @@ success is raised, after cancellation it is ignored, and after another error it 
 ## cats-effect
 
 ```scala
-import errand4s.cats.CatsInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 ```
 
 The instance works for any `F` with `cats.effect.kernel.Async[F]`, including `IO`. `start` wraps
@@ -78,7 +78,7 @@ The instance works for any `F` with `cats.effect.kernel.Async[F]`, including `IO
 ## ZIO
 
 ```scala
-import errand4s.zio.ZioInstances.given
+import errand4s.runtime.zio.ZioInstances.given
 ```
 
 `Effect[Task]` (`zio.Task`). `start` is `forkDaemon`, so a handler does not depend on the fiber that started it; `join` raises `CancellationException` for a fiber that was interrupted; `cancel` is `fiber.interrupt`.
@@ -90,7 +90,7 @@ mongo4s provides `mongo4s.zio.MongoClientResource` for the client.
 ## Kyo
 
 ```scala
-import errand4s.kyo.KyoInstances.given
+import errand4s.runtime.kyo.KyoInstances.given
 ```
 
 `type KIO[A] = A < (Async & Abort[Throwable])`. `start` uses `Fiber.initUnscoped`; `join` is `Fiber.get`;
@@ -103,7 +103,7 @@ in-memory store through `KyoApp.runAndBlock`.
 ## rapid
 
 ```scala
-import errand4s.rapid.RapidInstances.given
+import errand4s.runtime.rapid.RapidInstances.given
 ```
 
 `Effect[rapid.Task]`. `start` wraps `Task.start`; `join` is `fiber.join`; `cancel` interrupts the task and waits for it to end.

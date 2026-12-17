@@ -1,4 +1,4 @@
-package errand4s.logging4s
+package errand4s.logging
 
 import logging4s.core.{Loggable, Logging}
 

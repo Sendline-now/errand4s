@@ -4,7 +4,7 @@ import scala.concurrent.duration.*
 
 import cats.effect.{IO, IOApp}
 import errand4s.*
-import errand4s.cats.CatsInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 import errand4s.testkit.{InMemoryErrands, ManualClock}
 import errand4s.testkit.InMemoryInstances.given
 

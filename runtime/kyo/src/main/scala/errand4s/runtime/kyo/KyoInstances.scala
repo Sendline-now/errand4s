@@ -1,4 +1,4 @@
-package errand4s.kyo
+package errand4s.runtime.kyo
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}

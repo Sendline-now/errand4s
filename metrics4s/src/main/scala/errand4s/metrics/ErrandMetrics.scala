@@ -1,4 +1,4 @@
-package errand4s.metrics4s
+package errand4s.metrics
 
 import scala.concurrent.duration.{Duration, FiniteDuration}
 

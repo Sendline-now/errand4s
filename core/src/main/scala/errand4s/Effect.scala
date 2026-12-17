@@ -16,8 +16,8 @@ trait Fiber[F[*], A]:
   def cancel: F[Unit]
 
 @implicitNotFound(
-  "No errand4s.Effect[${F}]. Import the instances of the runtime you use: errand4s.cats.CatsInstances.given, " +
-    "errand4s.zio.ZioInstances.given, errand4s.kyo.KyoInstances.given or errand4s.rapid.RapidInstances.given."
+  "No errand4s.Effect[${F}]. Import the instances of the runtime you use: errand4s.runtime.cats.CatsInstances.given, " +
+    "errand4s.runtime.zio.ZioInstances.given, errand4s.runtime.kyo.KyoInstances.given or errand4s.runtime.rapid.RapidInstances.given."
 )
 trait Effect[F[*]]:
   def pure[A](a: A): F[A]

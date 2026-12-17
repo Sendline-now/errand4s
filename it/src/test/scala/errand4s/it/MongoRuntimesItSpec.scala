@@ -44,9 +44,9 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
 
   "MongoErrands" should {
     "run through a ZIO Runner on a real server" in {
-      import _root_.zio.{Runtime, Task, Unsafe, ZIO}
+      import zio.{Runtime, Task, Unsafe, ZIO}
       import mongo4s.zio.MongoClientResource
-      import errand4s.zio.ZioInstances.given
+      import errand4s.runtime.zio.ZioInstances.given
       import mongo4s.zio.ZioInstances.given
 
       val program: Task[List[String]] =
@@ -60,11 +60,11 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
     }
 
     "run through a Kyo Runner on a real server" in {
-      import _root_.kyo.{AllowUnsafe, Duration as KyoDuration, KyoApp, Scope, Sync}
+      import kyo.{AllowUnsafe, Duration as KyoDuration, KyoApp, Scope, Sync}
       import mongo4s.kyo.KStream
       import mongo4s.kyo.MongoClientResource
-      import errand4s.kyo.KIO
-      import errand4s.kyo.KyoInstances.given
+      import errand4s.runtime.kyo.KIO
+      import errand4s.runtime.kyo.KyoInstances.given
       import mongo4s.kyo.KyoInstances.given
 
       given AllowUnsafe              = AllowUnsafe.embrace.danger
@@ -76,7 +76,7 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
 
     "run through a rapid Runner on a real server" in {
       import mongo4s.rapid.MongoClientResource
-      import errand4s.rapid.RapidInstances.given
+      import errand4s.runtime.rapid.RapidInstances.given
       import mongo4s.rapid.RapidInstances.given
 
       val result = MongoClientResource

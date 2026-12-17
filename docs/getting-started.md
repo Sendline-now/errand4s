@@ -50,9 +50,9 @@ import mongo4s.cats.{CatsStream, MongoClientResource}
 import errand4s.*
 import errand4s.mongo.MongoErrands
 
-import errand4s.cats.CatsInstances.given
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
+import errand4s.runtime.cats.CatsInstances.given
 
 final case class Letter(to: String, template: String) derives WireCodec
 
@@ -105,13 +105,13 @@ A Mongo application imports three sets on purpose:
 
 | Import | Supplies |
 | --- | --- |
-| `errand4s.cats.CatsInstances.given` | `errand4s.Effect[IO]`: sequencing, `race`, `start`/`Fiber` and finalizers for core and the Runner |
+| `errand4s.runtime.cats.CatsInstances.given` | `errand4s.Effect[IO]`: sequencing, `race`, `start`/`Fiber` and finalizers for core and the Runner |
 | `mongo4s.cats.CatsInstances.given` | mongo4s's `Effect[IO]` and `RsBridge[IO, CatsStream[IO]]` for the Mongo client and the store's driver calls |
 | `errand4s.mongo.MongoInstances.given` | the `WireCodec`/`BsonDocumentCodec`/`BsonCodec` bridge to `Codec[A, BsonValue]`; it supplies no implicit `TxContext` |
 
 `errand4s` has its own `Effect` because the Runner must start and cancel individual handler tasks, not only race
 two effects.
-For the in-memory testkit only `errand4s.cats.CatsInstances.given` is needed. See [Runtimes](runtimes.md).
+For the in-memory testkit only `errand4s.runtime.cats.CatsInstances.given` is needed. See [Runtimes](runtimes.md).
 
 `WireCodec` is mongo4s's own codec (derived, no third-party dependency). A `BsonDocumentCodec[A]` (medeia,
 zio-bson, calypso) or a `BsonCodec[A]` works through the same import; a type can have both a document codec and a
@@ -123,11 +123,11 @@ wire codec, so do not import two bridges that both apply to it. See [MongoDB](mo
 | --- | --- |
 | `errand4s` | `Errand`, `Submission`, `Run`, `Retry`, `Backoff`, `Cron`, `Every`, `Missed`, `ErrandPosting` (write side), `ErrandExecution` (worker/operator side), `Errands` (both), `Runner`, `Effect`, `Fiber`, `Codec`, `TxContext`, `RunId`/`ScheduleId`/`WorkerId`, `RunState` |
 | `errand4s.mongo` | `MongoErrands`, `MongoInstances`, `UnsupportedMongoVersion`, `TransactionsUnavailable`, `IndexConflict` |
-| `errand4s.cats`, `errand4s.zio`, `errand4s.kyo`, `errand4s.rapid` | runtime `Effect` instances |
+| `errand4s.runtime.cats`, `errand4s.runtime.zio`, `errand4s.runtime.kyo`, `errand4s.runtime.rapid` | runtime `Effect` instances |
 | `errand4s.testkit` | `InMemoryErrands`, `InMemoryTx`, `ManualClock`, `InMemoryInstances`, `ConformanceSuite` |
-| `errand4s.metrics4s` | `ErrandMetricDefinitions`, `ErrandMetrics`, `ErrandGauges` |
+| `errand4s.metrics` | `ErrandMetricDefinitions`, `ErrandMetrics`, `ErrandGauges` |
 | `errand4s.grafana` | `ErrandDashboard` |
-| `errand4s.logging4s` | `ErrandLogging`, `ErrandLogRecord` |
+| `errand4s.logging` | `ErrandLogging`, `ErrandLogRecord` |
 
 ## Other runtimes
 
