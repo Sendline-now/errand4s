@@ -44,6 +44,7 @@ final class ErrandMetrics[F[*]] private (
       case RunnerEvent.LeaseLost(_, _, _, _)            => recordLeaseLoss()
       case RunnerEvent.Returned(_, _, _, _)             => F.unit
       case RunnerEvent.Abandoned(count)                 => recordAbandoned(count)
+      case RunnerEvent.OnDeadFailed(_, _, _)            => F.unit
       case RunnerEvent.PollFailed(_)                    => F.unit
 
 object ErrandMetrics:
@@ -145,6 +146,7 @@ final class LabelledErrandMetrics[F[*]] private (
       case RunnerEvent.LeaseLost(name, _, _, _)            => recordLeaseLoss(name)
       case RunnerEvent.Returned(_, _, _, _)                => F.unit
       case RunnerEvent.Abandoned(count)                    => recordAbandoned(count)
+      case RunnerEvent.OnDeadFailed(_, _, _)               => F.unit
       case RunnerEvent.PollFailed(_)                       => F.unit
 
 object LabelledErrandMetrics:

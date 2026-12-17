@@ -279,6 +279,21 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         state.map(run => run.state -> run.attempts) shouldBe Some(RunState.Pending -> 0)
     }
 
+    "report an onDead callback that fails as OnDeadFailed with its error class" in {
+      val store  = InMemoryErrands[IO, Any](ManualClock())
+      val seen   = new AtomicReference[List[RunnerEvent]](Nil)
+      val job    = Errand[String]("failing-callback").retry(Backoff.fixed(0.millis), attempts = 1)
+      val runner = Runner(store)
+        .handle(job, onDead = Some((_, _) => IO.raiseError(IllegalStateException("callback broke"))))(_ => IO.raiseError(Permanent("never")))
+        .onEvent(event => IO(seen.updateAndGet(event :: _)).void)
+      for
+        queued  <- store.enqueueAuto(job("x"))
+        claimed <- runner.runDue
+      yield
+        claimed shouldBe 1
+        seen.get() should contain(RunnerEvent.OnDeadFailed("failing-callback", queued.id, "java.lang.IllegalStateException"))
+    }
+
     "refuse a runDue limit below one" in {
       Runner(InMemoryErrands[IO, Any]()).handle(Errand[String]("none"))(_ => IO.unit).runDue(0).attempt.map { result =>
         result.left.toOption.map(_.getClass) shouldBe Some(classOf[InvalidConfiguration])

@@ -40,9 +40,11 @@ final class ErrandLogging[F[*]](logger: Logging[F]):
   def abandoned(count: Int): F[Unit] =
     logger.warn("errands abandoned", ErrandLogRecord("abandoned", "", "", 0, 0, 0L, s"$count dead"))
 
+  def onDeadFailed(errand: String, runId: String, errorClass: String): F[Unit] =
+    logger.warn("errand onDead failed", ErrandLogRecord("on-dead-failed", errand, runId, 0, 0, errorClass = errorClass))
+
   def pollFailed(error: Throwable): F[Unit] =
-    val kind = error.getClass.getName
-    logger.warn("errand poll failed", ErrandLogRecord("poll-failed", "", "", 0, 0, 0, kind))
+    logger.warn("errand poll failed", ErrandLogRecord("poll-failed", "", "", 0, 0, errorClass = error.getClass.getName))
 
   def observer: RunnerObserver[F] = new RunnerObserver[F]:
     def onEvent(event: RunnerEvent): F[Unit] = event match
@@ -60,6 +62,8 @@ final class ErrandLogging[F[*]](logger: Logging[F]):
         shutdownReturned(name, runId.value, attempt, maxAttempts)
       case RunnerEvent.Abandoned(count)                                                      =>
         abandoned(count)
+      case RunnerEvent.OnDeadFailed(name, runId, errorClass)                                 =>
+        onDeadFailed(name, runId.value, errorClass)
       case RunnerEvent.PollFailed(error)                                                     =>
         pollFailed(error)
 

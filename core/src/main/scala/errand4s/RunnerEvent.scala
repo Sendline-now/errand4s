@@ -10,6 +10,7 @@ enum RunnerEvent:
   case LeaseLost(name: String, runId: RunId, attempt: Int, maxAttempts: Int)
   case Returned(name: String, runId: RunId, attempt: Int, maxAttempts: Int)
   case Abandoned(count: Int)
+  case OnDeadFailed(name: String, runId: RunId, errorClass: String)
   case PollFailed(error: Throwable)
 
 trait RunnerObserver[F[*]]:
