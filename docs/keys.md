@@ -108,8 +108,10 @@ that appears twice in one list is queued once, and the second entry answers `Alr
 errands.enqueueAllAuto(feeds.map(feed => refreshFeed(feed) -> EnqueueOptions.default.withKey(s"feed:${feed.id}")))
 ```
 
-On MongoDB the list is one unordered bulk write of the same upserts. The entries that found a run already queued are
-then looked up in one read. An entry with both an id and a key is enqueued on its own after the bulk write, because the
+On MongoDB an entry without a key or an id cannot find a run already queued, so these entries are inserted with one
+`insertMany`, with the server's time read once for their `createdAt` and `runAt`. The entries with a key or an id are
+one unordered bulk write of the same upserts a single enqueue sends, and those that found a run already queued are then
+looked up in one read. An entry with both an id and a key is enqueued on its own after the bulk write, because the
 id has to be checked before the key; so is an entry that lost a duplicate-key race, which is retried as a single
 enqueue would be. In a transaction a race aborts the transaction instead, as it does for a single enqueue.
 

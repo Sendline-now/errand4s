@@ -63,8 +63,8 @@ Add a runtime module and the Mongo store. This example uses `cats-effect`:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"    % "0.2.1",
-  "now.sendline" %% "errand4s-mongo4s" % "0.2.1",
+  "now.sendline" %% "errand4s-cats"    % "0.3.0",
+  "now.sendline" %% "errand4s-mongo4s" % "0.3.0",
   "now.sendline" %% "mongo4s-cats"     % "7.1.0", // the MongoDB client for the same runtime
 )
 ```
@@ -156,8 +156,9 @@ errands.enqueueAllAuto(feeds.map(feed => refreshFeed(feed) -> EnqueueOptions.def
 ```
 
 `enqueueAll` and `enqueueAllAuto` take a list and answer one `Enqueued` for each entry, in the same order. On MongoDB
-the list is one bulk write, and keys and ids work as they do one at a time. When some entries are already queued, one
-more read finds their runs. Inside `client.withTransaction`, `enqueueAll` joins the transaction.
+the entries without a key or an id are one `insertMany`, and the others one bulk write; keys and ids work as they do
+one at a time. Inside `client.withTransaction`, `enqueueAll` joins the transaction. More in
+[Keys](docs/keys.md#many-at-once).
 
 ### Retries and handlers
 
@@ -203,7 +204,7 @@ errand's `withRetention`. More in [Operations](docs/operations.md).
 `errand4s-testkit` has a real in-memory store, a manual clock and a shared conformance suite:
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.2.1" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.3.0" % Test
 
 val errands = InMemoryErrands[IO, Any](ManualClock())
 ```
@@ -279,7 +280,7 @@ Runnable applications are in [examples/](examples/src/main/scala/errand4s/exampl
 Published for `Scala 3.9` under `now.sendline`:
 
 ```scala
-"now.sendline" %% "errand4s-<module>" % "0.2.1"
+"now.sendline" %% "errand4s-<module>" % "0.3.0"
 ```
 
 | | Module | Notes |
