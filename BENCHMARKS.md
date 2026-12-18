@@ -15,8 +15,8 @@ memory of **one operation, so lower is better**. The only exception is runs per 
 * **With 8 slots JobRunr is faster: 1.1 s, against 1.8 s for errand4s** and 0.5 s for the plain loop.
 * **A job enqueued in the same process starts after 38 ms with errand4s, and after 1.9 s with JobRunr** (medians),
   which looks for work every 5 seconds at most.
-* **Enqueueing one job costs 1.32 ms**, 30% more than a bare insert; JobRunr takes 1.11 ms. errand4s has no batch call
-  yet, so 100 jobs one at a time take 132 ms, where JobRunr saves them in 3 ms.
+* **Enqueueing one job costs 1.40 ms**, a quarter more than a bare insert; JobRunr takes 1.26 ms. **100 jobs in one
+  `enqueueAll` take 3.5 ms**, and 3.2 ms with JobRunr.
 
 On this page:
 
@@ -49,8 +49,8 @@ fields and a list of three tags. The handler does nothing, so what is measured i
 ### Enqueueing
 
 * **Enqueue one job.** One call, one job.
-* **Enqueue 100 jobs.** errand4s has no batch call, so it enqueues them one after another. JobRunr saves them with one
-  call to its store, and the plain loop sends one `insertMany`.
+* **Enqueue 100 jobs.** errand4s sends them in one `enqueueAll`, which is one `insertMany` after it reads the server's
+  time. JobRunr saves them with one call to its store, and the plain loop sends one `insertMany`.
 * **Enqueue a key that is already queued.** The same key, or the same id for JobRunr, while that job still waits.
   Nothing new may be written. errand4s answers `AlreadyQueued` from one upsert, the plain loop sends an upsert that a
   unique index guards, and JobRunr tries to save the job and skips it when the id exists.
@@ -64,9 +64,9 @@ Time:
 
 | Operation | Plain driver | **errand4s** | JobRunr |
 | --- | ---: | ---: | ---: |
-| Enqueue one job | 1.02 ms | 1.32 ms | 1.11 ms |
-| Enqueue 100 jobs | 2.05 ms | 132.1 ms | 3.10 ms |
-| Enqueue a key that is already queued | 0.13 ms | 1.27 ms | 0.15 ms |
+| Enqueue one job | 1.11 ms | 1.40 ms | 1.26 ms |
+| Enqueue 100 jobs | 2.05 ms | 3.53 ms | 3.18 ms |
+| Enqueue a key that is already queued | 0.15 ms | 1.55 ms | 0.16 ms |
 | Enqueue with one insert in a transaction | 1.28 ms | 2.03 ms | — |
 
 <!-- /report -->
@@ -77,19 +77,20 @@ Memory allocated in the JVM:
 
 | Operation | Plain driver | **errand4s** | JobRunr |
 | --- | ---: | ---: | ---: |
-| Enqueue one job | 20.4 KB | 73.4 KB | 30.1 KB |
-| Enqueue 100 jobs | 0.38 MB | 7.11 MB | 1.30 MB |
-| Enqueue a key that is already queued | 27.1 KB | 76.4 KB | 48.4 KB |
+| Enqueue one job | 20.3 KB | 74.2 KB | 30.0 KB |
+| Enqueue 100 jobs | 0.39 MB | 2.25 MB | 1.30 MB |
+| Enqueue a key that is already queued | 27.1 KB | 76.7 KB | 48.5 KB |
 | Enqueue with one insert in a transaction | 52.6 KB | 126 KB | — |
 
 <!-- /report -->
 
-One job costs errand4s 0.3 ms more than a bare insert and 0.2 ms more than JobRunr. Its enqueue is one upsert that
+One job costs errand4s 0.3 ms more than a bare insert and 0.15 ms more than JobRunr. Its enqueue is one upsert that
 also decides whether the job is new, which the server takes 0.3 ms longer to do than an insert. A key that is already
 queued costs as much as a new job, because errand4s counts the repeat on the waiting job, and that is a write; the
-plain loop and JobRunr write nothing then and answer in 0.13 and 0.15 ms. A hundred jobs are where errand4s is far
-behind: it has no batch call yet, so they are a hundred round trips, 132 ms against one `insertMany` of 2 ms and
-JobRunr's 3 ms.
+plain loop and JobRunr write nothing then and answer in 0.15 and 0.16 ms. A hundred jobs take 3.5 ms with
+`enqueueAll`, 10% more than JobRunr and 1.5 ms more than a bare `insertMany`: one more round trip for the server's time,
+and documents with more fields. Before `enqueueAll`, in errand4s 0.2.1, they were a hundred round trips and took
+132 ms.
 
 ### Running jobs
 
@@ -147,12 +148,13 @@ slowest 4.9 s, which is its 5-second poll.
 * **errand4s is ahead of JobRunr on the wait before a job starts,** by a second or more. A Runner polls every second
   by default and is woken by an enqueue in the same process, where JobRunr polls MongoDB every 5 seconds at the
   shortest. It is even with JobRunr on one slot.
-* **It is behind on a batch of jobs and on 8 slots:** a hundred enqueues are a hundred round trips, and one Runner
-  claims one job at a time.
+* **It is behind on 8 slots,** because one Runner claims one job at a time, and a little behind on enqueueing: 0.15 ms
+  for one job and 0.3 ms for a hundred.
 * **Most of the time is the database.** The plain loop, which does almost nothing else, takes 2.5 ms a job with one
   slot, and every write here waits for the `majority` write concern.
 * **A network adds the same round trip to every request.** Here the server is on the same machine. errand4s sends as
-  many requests per job as the plain loop, so the gap between them should not grow; a hundred single enqueues would.
+  many requests per job as the plain loop, so the gap between them should not grow. A hundred single enqueues would
+  grow it, which is what `enqueueAll` is for.
 
 ### Libraries that are not here
 
@@ -195,15 +197,15 @@ numbers show how much of the time above is the database and how much is errand4s
 
 | Operation | MongoDB: time | MongoDB: memory | In memory: time | In memory: memory |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 1.32 ms | 73.4 KB | 26.2 µs | 9.42 KB |
-| Enqueue 100 jobs | 132 ms | 7.11 MB | 193 µs | 850 KB |
-| Enqueue a key that is already queued | 1.27 ms | 76.4 KB | 23.6 µs | 1.17 KB |
+| Enqueue one job | 1.40 ms | 74.2 KB | 28.4 µs | 9.42 KB |
+| Enqueue 100 jobs | 3.53 ms | 2.25 MB | 197 µs | 838 KB |
+| Enqueue a key that is already queued | 1.55 ms | 76.7 KB | 25.2 µs | 1.14 KB |
 | Run 1,000 jobs, 1 slot | 3.48 s | — | 155 ms | — |
 | Run 1,000 jobs, 8 slots | 1.76 s | — | 53.7 ms | — |
 
 <!-- /report -->
 
-With the in-memory store an enqueue takes 26 µs instead of 1.32 ms, and 1,000 jobs on one slot 0.16 s instead of
+With the in-memory store an enqueue takes 28 µs instead of 1.40 ms, and 1,000 jobs on one slot 0.16 s instead of
 3.5 s. So about 98% of an enqueue and 96% of a run is the database.
 
 The in-memory store is meant for tests. It finds a key or the next job by going through every run it holds, so it
@@ -244,9 +246,9 @@ Time:
 
 | Operation | cats-effect | ZIO | rapid | Kyo |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 1.32 ms | 1.32 ms | 1.35 ms | 1.35 ms |
-| Enqueue 100 jobs | 132.1 ms | 139.5 ms | 134.9 ms | 142.4 ms |
-| Enqueue a key that is already queued | 1.27 ms | 1.24 ms | 1.64 ms | 1.42 ms |
+| Enqueue one job | 1.40 ms | 1.36 ms | 1.32 ms | 1.53 ms |
+| Enqueue 100 jobs | 3.53 ms | 3.61 ms | 4.06 ms | 4.15 ms |
+| Enqueue a key that is already queued | 1.55 ms | 1.58 ms | 1.51 ms | 2.33 ms |
 | Enqueue with one insert in a transaction | 2.03 ms | 2.07 ms | 2.04 ms | 2.18 ms |
 
 <!-- /report -->
@@ -270,14 +272,15 @@ Memory allocated in the JVM:
 
 | Operation | cats-effect | ZIO | rapid | Kyo |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 73.4 KB | 74.1 KB | 73.3 KB | 75.8 KB |
-| Enqueue 100 jobs | 7.11 MB | 7.17 MB | 7.16 MB | 7.24 MB |
-| Enqueue a key that is already queued | 76.4 KB | 76.5 KB | 76.1 KB | 78.8 KB |
+| Enqueue one job | 74.2 KB | 74.4 KB | 73.8 KB | 76.5 KB |
+| Enqueue 100 jobs | 2.25 MB | 2.25 MB | 2.25 MB | 2.25 MB |
+| Enqueue a key that is already queued | 76.7 KB | 76.9 KB | 76.3 KB | 78.7 KB |
 | Enqueue with one insert in a transaction | 126 KB | 129 KB | 129 KB | 145 KB |
 
 <!-- /report -->
 
-* Enqueueing costs nearly the same on all four: within 3% for a new job, and within 7% in a transaction.
+* Enqueueing one job costs 1.32 to 1.40 ms on cats-effect, ZIO and rapid, and 1.53 ms on Kyo; a hundred jobs 3.5 to
+  4.2 ms, with errors of up to a third on rapid and Kyo. In a transaction all four are within 7%.
 * cats-effect and ZIO run 1,000 jobs on one slot in 3.5 s, rapid in 3.9 s and Kyo in 4.3 s; on 8 slots cats-effect is
   the fastest, at 1.76 s, and the other three take 1.9 to 2.0 s.
 * If your application already uses a runtime, stay with it: these differences are smaller than the gaps between the
@@ -293,12 +296,17 @@ Memory allocated in the JVM:
 * **Shorten `pollEvery` only as far as you need.** A job from another process waits up to one `pollEvery`. An idle
   Runner with one errand sends two small requests per poll, and one with more errands three, so every copy of a service
   that polls each 100 ms sends 20 to 30 requests a second to an empty queue.
+* **Enqueue many jobs with `enqueueAll`.** A hundred single enqueues are a hundred round trips; one `enqueueAll` is
+  two.
 * **Raise `concurrent` for short jobs.** One poll claims a job for every free slot, so more slots share the cost of a
   poll.
 
 ## How it was measured
 
-Measured with [JMH](https://github.com/openjdk/jmh) on December 18, 2026, on errand4s 0.2.1. The code is in
+Measured with [JMH](https://github.com/openjdk/jmh) on December 18, 2026, on errand4s 0.2.1, except the enqueueing
+without a transaction, which was measured again on December 19 on errand4s 0.3.0, the release that added
+`enqueueAll`. The two runs are a day apart on the same machine, and the plain driver's single insert took 1.02 ms in
+the first and 1.11 ms in the second, so compare numbers from different tables with that in mind. The code is in
 [benchmarks](benchmarks/src/main/scala/errand4s/benchmarks) for the codecs and the letter, and in
 [benchmarks/client](benchmarks/client/src/main/scala/errand4s/benchmarks) for everything that talks to MongoDB:
 `EnqueueBenchmark` and `TransactionBenchmark` for enqueueing, `DrainBenchmark` for running jobs, `PickupBenchmark` for
@@ -318,8 +326,8 @@ codecs.
 * The memory is what the client side allocates in the JVM. It leaves out the server.
 * MongoDB and the JVM run in two containers that share a loopback interface, on separate CPU sets.
 
-For enqueueing, JMH's 99.9% error is 3% of the score in the median, and up to 44% for a key that is already queued on
-rapid, which is why that one number is out of line. The single-shot samples vary more: 6% in the median for running
+For enqueueing, JMH's 99.9% error is 6% of the score in the median, and up to a third for rapid and Kyo on a key that
+is already queued and on a hundred jobs, which is why those numbers are out of line. The single-shot samples vary more: 6% in the median for running
 1,000 jobs, about a fifth for the wait before the handler, and up to a third for two errands in one Runner. Read
 smaller differences as none.
 

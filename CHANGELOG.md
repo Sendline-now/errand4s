@@ -18,8 +18,8 @@ indexes are the same.
   one `insertMany`, with the server's time read once, and the others one unordered bulk write of upserts; an entry with
   both an id and a key is enqueued on its own. The in-memory store enqueues the entries one after another.
 
-  Enqueueing 100 jobs took 132 ms one call at a time and takes 4.9 ms with `enqueueAll`, in a run where JobRunr took
-  4.1 ms and a plain `insertMany` 3.0 ms.
+  Enqueueing 100 jobs took 132 ms one call at a time and takes 3.5 ms with `enqueueAll`, where JobRunr takes 3.2 ms
+  and a plain `insertMany` 2.0 ms on the same machine. See [BENCHMARKS.md](BENCHMARKS.md#enqueueing).
 
 ## 0.2.1
 

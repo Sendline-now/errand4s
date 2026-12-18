@@ -3,24 +3,24 @@
 <desc>Time for a plain driver, errand4s and JobRunr. Shorter bars are better.</desc>
 <text x="0" y="26" font-size="15" font-weight="600" fill="#f1f3f5">Enqueue one job</text>
 <text x="164" y="54" text-anchor="end" font-size="15" fill="#f1f3f5">Plain driver</text>
-<path d="M176 40h174.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
-<text x="362.4" y="54" font-size="15" fill="#f1f3f5">1.02 ms</text>
+<path d="M176 40h179.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
+<text x="367.4" y="54" font-size="15" fill="#f1f3f5">1.11 ms</text>
 <text x="164" y="84" text-anchor="end" font-size="15" font-weight="600" fill="#f1f3f5">errand4s</text>
 <path d="M176 70h228.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#b7d653"/>
-<text x="416.0" y="84" font-size="15" font-weight="600" fill="#f1f3f5">1.32 ms</text>
+<text x="416.0" y="84" font-size="15" font-weight="600" fill="#f1f3f5">1.40 ms</text>
 <text x="164" y="114" text-anchor="end" font-size="15" fill="#f1f3f5">JobRunr</text>
-<path d="M176 100h190.6a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
-<text x="378.6" y="114" font-size="15" fill="#f1f3f5">1.11 ms</text>
+<path d="M176 100h204.5a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
+<text x="392.5" y="114" font-size="15" fill="#f1f3f5">1.26 ms</text>
 <path d="M176 36V122" stroke="#3f4a57"/>
 <text x="0" y="164" font-size="15" font-weight="600" fill="#f1f3f5">Enqueue 100 jobs</text>
 <text x="164" y="192" text-anchor="end" font-size="15" fill="#f1f3f5">Plain driver</text>
-<path d="M176 178h0.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
-<text x="188.0" y="192" font-size="15" fill="#f1f3f5">2.05 ms</text>
+<path d="M176 178h130.3a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
+<text x="318.3" y="192" font-size="15" fill="#f1f3f5">2.05 ms</text>
 <text x="164" y="222" text-anchor="end" font-size="15" font-weight="600" fill="#f1f3f5">errand4s</text>
 <path d="M176 208h228.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#b7d653"/>
-<text x="416.0" y="222" font-size="15" font-weight="600" fill="#f1f3f5">132 ms</text>
+<text x="416.0" y="222" font-size="15" font-weight="600" fill="#f1f3f5">3.53 ms</text>
 <text x="164" y="252" text-anchor="end" font-size="15" fill="#f1f3f5">JobRunr</text>
-<path d="M176 238h1.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
-<text x="189.4" y="252" font-size="15" fill="#f1f3f5">3.10 ms</text>
+<path d="M176 238h205.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#667382"/>
+<text x="393.0" y="252" font-size="15" fill="#f1f3f5">3.18 ms</text>
 <path d="M176 174V260" stroke="#3f4a57"/>
 </svg>
