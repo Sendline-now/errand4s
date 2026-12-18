@@ -292,20 +292,22 @@ final class MongoErrands[F[*], S[*]] private (
   def actionable(of: Set[String], includeExpired: Boolean)(using F: Effect[F]): F[List[String]] =
     if of.isEmpty then F.pure(Nil)
     else
-      val pendingFilter = doc(
-        "state" -> str("pending"),
-        "name"  -> inStrings(of.toList),
-        "$expr" -> doc("$lte" -> arr(field("runAt"), nowExpr)),
-      )
-      val pendingF      = distinctNames(pendingFilter)
-      if !includeExpired then pendingF
-      else
-        val expiredFilter = doc(
-          "state" -> str("running"),
+      now.flatMap { current =>
+        val pendingFilter = doc(
+          "state" -> str("pending"),
           "name"  -> inStrings(of.toList),
-          "$expr" -> doc("$lte" -> arr(field("leaseUntil"), nowExpr)),
+          "runAt" -> doc("$lte" -> new BsonDateTime(current.toEpochMilli)),
         )
-        F.flatMap(distinctNames(expiredFilter))(expired => F.map(pendingF)(pending => (pending ++ expired).distinct))
+        val pendingF      = distinctNames(pendingFilter)
+        if !includeExpired then pendingF
+        else
+          val expiredFilter = doc(
+            "state"      -> str("running"),
+            "name"       -> inStrings(of.toList),
+            "leaseUntil" -> doc("$lte" -> new BsonDateTime(current.toEpochMilli)),
+          )
+          F.flatMap(distinctNames(expiredFilter))(expired => F.map(pendingF)(pending => (pending ++ expired).distinct))
+      }
 
   def take(upTo: Int, of: Set[String], worker: WorkerId, lease: FiniteDuration, includeExpired: Boolean)(using
       F: Effect[F]
@@ -721,9 +723,8 @@ final class MongoErrands[F[*], S[*]] private (
   private def listSchedules(doc: BsonDocument): F[List[BsonDocument]] =
     bridge.list(schedulesRaw.find(doc, classOf[BsonDocument]))
 
-  private def distinctNames(filter: BsonDocument)(using F: Effect[F]): F[List[String]] =
-    val pipeline = List(doc("$match" -> filter), doc("$group" -> doc("_id" -> field("name"))))
-    F.map(bridge.list(runsRaw.aggregate(pipeline.asJava, classOf[BsonDocument])))(_.map(_.getString("_id").getValue))
+  private def distinctNames(filter: BsonDocument): F[List[String]] =
+    bridge.list(runsRaw.distinct("name", filter, classOf[String]))
 
   private def upsertOccurrence(id: RunId, runDocument: BsonDocument)(using F: Effect[F]): F[Unit] =
     val update  = doc("$setOnInsert" -> runDocument)
