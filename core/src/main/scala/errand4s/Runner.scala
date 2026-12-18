@@ -30,6 +30,7 @@ private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]]
   val taking         = new AtomicBoolean(false)
   val reclaiming     = new AtomicBoolean(false)
   val nextReclaim    = new AtomicLong(Long.MinValue)
+  val nextAdvance    = new AtomicLong(Long.MinValue)
   val wake           = new AtomicBoolean(false)
   val spin           = new AtomicInteger(0)
   val claimed        = new AtomicInteger(0)
@@ -208,7 +209,7 @@ final class Runner[F[*], E] private (
           if state.active.isEmpty then F.unit
           else F.flatMap(F.sleep(FiniteDuration(5, TimeUnit.MILLISECONDS)))(_ => waitActive)
         def step: F[Int]        =
-          F.flatMap(F.delay(state.nextReclaim.set(Long.MinValue): Unit)) { _ =>
+          F.flatMap(F.delay { state.nextReclaim.set(Long.MinValue); state.nextAdvance.set(Long.MinValue) }) { _ =>
             F.flatMap(pollOnce(state, names, worker)) { claimed =>
               F.flatMap(waitActive) { _ =>
                 if claimed && state.claimed.get() < maxClaims then step else F.pure(state.claimed.get())
@@ -278,9 +279,11 @@ final class Runner[F[*], E] private (
         if includeExpired
         then F.flatMap(errands.reap(names))(count => if count > 0 then notify(state, RunnerEvent.Abandoned(count)) else F.unit)
         else F.unit
+      val advanceNow     = now.toNanos >= state.nextAdvance.get()
+      if advanceNow then state.nextAdvance.set(now.toNanos + pollEvery.toNanos): Unit
       F.flatMap(reaped) { _ =>
-        F.flatMap(advance(state, names)) { _ =>
-          F.flatMap(errands.actionable(names, includeExpired)) { actionable =>
+        F.flatMap(if advanceNow then advance(state, names) else F.unit) { _ =>
+          F.flatMap(if names.size == 1 then F.pure(names.toList) else errands.actionable(names, includeExpired)) { actionable =>
             val known                                                          = actionable.filter(names.contains)
             def fillAll(remaining: List[String], claimed: Boolean): F[Boolean] =
               remaining match

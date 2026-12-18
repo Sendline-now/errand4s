@@ -203,21 +203,23 @@ final class MongoErrands[F[*], S[*]] private (
   def advanceSchedules(of: Set[String], grace: FiniteDuration)(using F: Effect[F]): F[Int] =
     if of.isEmpty then F.pure(0)
     else
-      now.flatMap { current =>
-        val dueFilter = doc(
-          "errandName" -> inStrings(of.toList),
-          "$or"        -> arr(
-            doc("nextAt"        -> doc("$lte" -> new BsonDateTime(current.toEpochMilli))),
-            doc("pendingWindow" -> doc("$exists" -> bool(true))),
-          ),
-        )
-        listSchedules(doc = dueFilter).flatMap { documents =>
-          val (unreadable, readable) = documents.partitionMap(document => readRule(document).map(document -> _))
-          val advanced               = readable.foldLeft(F.pure(0)) { case (accumulated, (document, rule)) =>
-            F.flatMap(accumulated)(total => F.map(advanceOneSchedule(document, rule, current, grace))(count => total + count))
+      val dueFilter = doc(
+        "errandName" -> inStrings(of.toList),
+        "$or"        -> arr(
+          doc("$expr"         -> doc("$lte" -> arr(field("nextAt"), nowExpr))),
+          doc("pendingWindow" -> doc("$exists" -> bool(true))),
+        ),
+      )
+      listSchedules(doc = dueFilter).flatMap { documents =>
+        if documents.isEmpty then F.pure(0)
+        else
+          now.flatMap { current =>
+            val (unreadable, readable) = documents.partitionMap(document => readRule(document).map(document -> _))
+            val advanced               = readable.foldLeft(F.pure(0)) { case (accumulated, (document, rule)) =>
+              F.flatMap(accumulated)(total => F.map(advanceOneSchedule(document, rule, current, grace))(count => total + count))
+            }
+            if unreadable.isEmpty then advanced else F.flatMap(advanced)(_ => F.raiseError(UnreadableSchedules(unreadable)))
           }
-          if unreadable.isEmpty then advanced else F.flatMap(advanced)(_ => F.raiseError(UnreadableSchedules(unreadable)))
-        }
       }
 
   private def readRule(document: BsonDocument): Either[ScheduleId, ScheduleRule] =
@@ -290,22 +292,20 @@ final class MongoErrands[F[*], S[*]] private (
   def actionable(of: Set[String], includeExpired: Boolean)(using F: Effect[F]): F[List[String]] =
     if of.isEmpty then F.pure(Nil)
     else
-      now.flatMap { current =>
-        val pendingFilter = doc(
-          "state" -> str("pending"),
+      val pendingFilter = doc(
+        "state" -> str("pending"),
+        "name"  -> inStrings(of.toList),
+        "$expr" -> doc("$lte" -> arr(field("runAt"), nowExpr)),
+      )
+      val pendingF      = distinctNames(pendingFilter)
+      if !includeExpired then pendingF
+      else
+        val expiredFilter = doc(
+          "state" -> str("running"),
           "name"  -> inStrings(of.toList),
-          "runAt" -> doc("$lte" -> new BsonDateTime(current.toEpochMilli)),
+          "$expr" -> doc("$lte" -> arr(field("leaseUntil"), nowExpr)),
         )
-        val pendingF      = distinctNames(pendingFilter)
-        if !includeExpired then pendingF
-        else
-          val expiredFilter = doc(
-            "state"      -> str("running"),
-            "name"       -> inStrings(of.toList),
-            "leaseUntil" -> doc("$lte" -> new BsonDateTime(current.toEpochMilli)),
-          )
-          F.flatMap(distinctNames(expiredFilter))(expired => F.map(pendingF)(pending => (pending ++ expired).distinct))
-      }
+        F.flatMap(distinctNames(expiredFilter))(expired => F.map(pendingF)(pending => (pending ++ expired).distinct))
 
   def take(upTo: Int, of: Set[String], worker: WorkerId, lease: FiniteDuration, includeExpired: Boolean)(using
       F: Effect[F]
