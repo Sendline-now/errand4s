@@ -222,6 +222,19 @@ runtime (needed for the client) and `errand4s.mongo.MongoInstances.given`. `erra
 `import errand4s.mongo.MongoInstances.given` supplies the bridges. The payload is stored as an opaque `BsonValue`;
 it is never indexed and never logged. More in [MongoDB](docs/mongodb.md#payload-codecs).
 
+## Benchmarks
+
+On MongoDB, a one-node replica set on the same machine, with a handler that does nothing. Lower is better:
+
+<!-- report:headline -->
+
+<!-- /report -->
+
+<!-- after the run: one or two sentences: where errand4s is ahead of JobRunr, where it is behind (enqueueing 100 jobs one call at a time against JobRunr's batch is the likely one), and how far it is from the plain driver loop -->
+
+[BENCHMARKS.md](BENCHMARKS.md) has the other operations, the time from an enqueue to the handler, two errands in one
+Runner, the in-memory store, the codecs, the four runtimes and how to run it yourself.
+
 ## Documentation
 
 | Guide | What it covers |
@@ -263,7 +276,7 @@ Published for `Scala 3.9` under `now.sendline`:
 | integrations | `errand4s-metrics4s` | metric definitions, `ErrandMetrics`, scrape-time `ErrandGauges` |
 | | `errand4s-metrics4s-grafana` | `ErrandDashboard`, built from the same definitions |
 | | `errand4s-logging4s` | `ErrandLogging` over an existing logging4s logger |
-| dev | `it`, `examples`, `benchmarks` | integration tests on real MongoDB, runnable apps, JMH benchmark |
+| dev | `it`, `examples`, `benchmarks` | integration tests on real MongoDB, runnable apps, JMH benchmarks |
 
 ```mermaid
 flowchart LR

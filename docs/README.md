@@ -37,6 +37,6 @@ first; the rest can be read in any order.
 * [CHANGELOG.md](../CHANGELOG.md): what changed in each release.
 * [COMPATIBILITY.md](../COMPATIBILITY.md): supported versions and the stability policy.
 * [DESIGN.md](../DESIGN.md): why the API has the shape it has.
-* [BENCHMARKS.md](../BENCHMARKS.md): the JMH suite and how to run it.
+* [BENCHMARKS.md](../BENCHMARKS.md): errand4s next to JobRunr and a plain driver loop on MongoDB, and how to run it.
 * [ROADMAP.md](../ROADMAP.md): what is not covered yet.
 * [examples/](../examples/src/main/scala/errand4s/examples): runnable applications for cats-effect and the in-memory store.
