@@ -29,7 +29,8 @@ sbt 2 takes several tasks as one string with `;`, and replays the results of tes
 | `testkit` | `InMemoryErrands`, `ManualClock` and `ConformanceSuite` |
 | `metrics4s`, `grafana`, `logging4s` | the integrations |
 | `it` | tests against MongoDB, compiled by the newest Scala |
-| `examples`, `benchmarks` | runnable applications; JMH |
+| `examples` | runnable applications |
+| `benchmarks`, `benchmarks/client` | JMH: the codecs, and the queues against MongoDB next to JobRunr and a plain driver loop |
 | `docs` | the guides |
 
 ## Tests

@@ -191,5 +191,5 @@ sbt "it/testOnly *"
 touched, whether it was enqueued again by key or by id, that a failed claim does not lose the ones before it, and
 that `findByKey` uses its index. `TxContextCompileSpec` holds the code that must not compile.
 
-The `it` module compiles on the next Scala version (`3.10`) against the library compiled by 3.9, so macro/inline behaviour seen by newer compilers is exercised. The JMH benchmark is
-in `benchmarks`; it is not a pass/fail test.
+The `it` module compiles on the next Scala version (`3.10`) against the library compiled by 3.9, so macro/inline behaviour seen by newer compilers is exercised. The JMH benchmarks are
+in `benchmarks` and `benchmarks/client`; they are not pass/fail tests. [BENCHMARKS.md](../BENCHMARKS.md) shows how to run them.
