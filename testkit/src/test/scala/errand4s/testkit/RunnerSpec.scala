@@ -33,7 +33,7 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
       val calls  = new AtomicInteger(0)
       val hooked = Hooked[IO, InMemoryTx[Any], Any](
         store,
-        hooks(beforeActionable = () => IO(polls.incrementAndGet()).flatMap(n => if n == 2 then IO.raiseError(new RuntimeException("not primary")) else IO.unit)),
+        hooks(beforeTake = () => IO(polls.incrementAndGet()).flatMap(n => if n == 2 then IO.raiseError(new RuntimeException("not primary")) else IO.unit)),
       )
       val job    = Errand[String]("poll-blip")
       val runner = Runner(hooked).handle(job)(_ => IO(calls.incrementAndGet(): Unit)).pollEvery(20.millis)
@@ -47,6 +47,38 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         done shouldBe true
         polls.get() should be > 2
         calls.get() shouldBe 1
+    }
+
+    "advance schedules once per pollEvery, and ask which kinds have work only when it handles more than one" in {
+      def busy(errands: List[Errand[String]]): IO[(Int, Int, Int)] =
+        val takes                                           = new AtomicInteger(0)
+        val advances                                        = new AtomicInteger(0)
+        val lookups                                         = new AtomicInteger(0)
+        val store                                           = InMemoryErrands[IO, Any](ManualClock())
+        lazy val restless: Hooked[IO, InMemoryTx[Any], Any] = Hooked(
+          store,
+          hooks(
+            beforeAdvance = () => IO(advances.incrementAndGet(): Unit),
+            beforeActionable = () => IO { lookups.incrementAndGet(); LocalWakeup.signal(restless) },
+            beforeTake = () => IO { takes.incrementAndGet(); LocalWakeup.signal(restless) },
+          ),
+        )
+        val runner                                          = errands.foldLeft(Runner(restless))((r, e) => r.handle(e)(_ => IO.unit)).pollEvery(1.minute)
+        for
+          fiber <- runner.run.start
+          _     <- waitUntil(IO(takes.get() + lookups.get() > 200), attempts = 500)
+          _     <- fiber.cancel
+        yield (takes.get(), advances.get(), lookups.get())
+
+      for
+        one <- busy(List(Errand[String]("alone")))
+        two <- busy(List(Errand[String]("first"), Errand[String]("second")))
+      yield
+        one._1 should be > 200
+        one._2 shouldBe 1
+        one._3 shouldBe 0
+        two._2 shouldBe 1
+        two._3 should be > 200
     }
 
     "retry a failed finish write without calling the handler again" in {
@@ -208,7 +240,7 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
       val store    = InMemoryErrands[IO, Any](ManualClock())
       val hooked   = Hooked[IO, InMemoryTx[Any], Any](
         store,
-        hooks[IO](beforeActionable = () => IO(polls.incrementAndGet()).flatMap(n => IO.raiseWhen(n % 3 == 0)(RuntimeException("not primary")))),
+        hooks[IO](beforeTake = () => IO(polls.incrementAndGet()).flatMap(n => IO.raiseWhen(n % 3 == 0)(RuntimeException("not primary")))),
       )
       val runner   = Runner(hooked).handle(Errand[String]("idle"))(_ => IO.unit).pollEvery(1.millis)
       for
