@@ -52,6 +52,7 @@ final class ConformanceSuite[F[*], Tx, A](
       "retryAllDead requeues every dead run of a kind"                          -> retryAllDead(prefix),
       "a caller-chosen id is queued once and then reports the state of its run" -> callerId(prefix),
       "a caller-chosen id yields to the pending run that holds its key"         -> callerIdKeyHolder(prefix),
+      "enqueueAll queues new runs and reports queued ones, in order"            -> enqueueAll(prefix),
       "a run expires after the store retention unless its errand sets one"      -> runRetention(prefix),
       "a dead run expires only when deadRetention is set"                       -> deadExpiry(prefix),
       "a finished run keeps its payload unless dropPayloadOnFinish is set"      -> finishedPayload(prefix),
@@ -558,6 +559,30 @@ final class ConformanceSuite[F[*], Tx, A](
       _          = ensure(created == Enqueued.Queued(fresh), s"a new id with a free key returned $created")
       inspected <- errands.inspect(fresh)
       _          = ensure(inspected.exists(_.key.contains("other")), s"the keyed run by id lost its key: $inspected")
+    yield ()
+
+  private def enqueueAll(prefix: String): F[Unit] =
+    val name                                                = s"$prefix-enqueue-all"
+    val id                                                  = RunId(s"$prefix-enqueue-all-run")
+    def keyed(key: String): (Submission[A], EnqueueOptions) = errand(name)(payload) -> EnqueueOptions.default.withKey(key)
+    def byId: (Submission[A], EnqueueOptions)               = errand(name)(payload) -> EnqueueOptions.default.withId(id)
+    val batch                                               = List(errand(name)(payload) -> EnqueueOptions.default, keyed("held"), keyed("fresh"), keyed("fresh"), byId, byId)
+    for
+      holder  <- enqueue(errand(name), key = "held")
+      empty   <- errands.enqueueAll(List.empty[(Submission[A], EnqueueOptions)])(using F, codec, tx)
+      _        = ensure(empty.isEmpty, s"an empty batch returned $empty")
+      results <- errands.enqueueAll(batch)(using F, codec, tx)
+      _        = results match
+                   case List(Enqueued.Queued(_), held, fresh @ Enqueued.Queued(_), again, first, second) =>
+                     ensure(held == Enqueued.AlreadyQueued(holder.id), s"a held key in a batch returned $held")
+                     ensure(again == Enqueued.AlreadyQueued(fresh.id), s"a key repeated in a batch returned $again")
+                     ensure(first == Enqueued.Queued(id), s"a new id in a batch returned $first")
+                     ensure(second == Enqueued.AlreadyQueued(id), s"an id repeated in a batch returned $second")
+                   case other                                                                            => throw AssertionError(s"a batch returned $other")
+      later   <- errands.enqueueAll(List(errand(name)(payload)), 1.hour)(using F, codec, tx)
+      _        = ensure(later.forall(_.isNew) && later.size == 1, s"a delayed batch returned $later")
+      claims  <- take(name)
+      _        = ensure(claims.size == 4, s"a batch of six with two repeats and one delayed run left ${claims.size} runs to take instead of 4")
     yield ()
 
   private def expiresAfter(inspected: Option[Inspected[errands.Encoded]], duration: FiniteDuration): Boolean =

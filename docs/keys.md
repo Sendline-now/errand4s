@@ -20,6 +20,8 @@ library.
 * [The default: a pending key](#the-default-a-pending-key)
 * [Strict mode: a running key blocks too](#strict-mode-a-running-key-blocks-too)
 * [What enqueue returns](#what-enqueue-returns)
+* [Caller-chosen ids](#caller-chosen-ids)
+* [Many at once](#many-at-once)
 * [When the key is released](#when-the-key-is-released)
 * [How it is stored](#how-it-is-stored)
 
@@ -95,6 +97,21 @@ the id you gave is not stored.
 
 An `EnqueueOptions` value carries the delay, key and id together:
 `errands.enqueueAuto(submission, EnqueueOptions.default.withId(RunId("letter:42")).withKey("user:7"))`.
+
+## Many at once
+
+`enqueueAll` takes pairs of a submission and its `EnqueueOptions`, and `enqueueAllAuto` does the same outside a
+transaction. Each entry follows the rules above, as if it were enqueued on its own and in list order: a key or an id
+that appears twice in one list is queued once, and the second entry answers `AlreadyQueued` with the first one's id.
+
+```scala
+errands.enqueueAllAuto(feeds.map(feed => refreshFeed(feed) -> EnqueueOptions.default.withKey(s"feed:${feed.id}")))
+```
+
+On MongoDB the list is one unordered bulk write of the same upserts. The entries that found a run already queued are
+then looked up in one read. An entry with both an id and a key is enqueued on its own after the bulk write, because the
+id has to be checked before the key; so is an entry that lost a duplicate-key race, which is retried as a single
+enqueue would be. In a transaction a race aborts the transaction instead, as it does for a single enqueue.
 
 ## When the key is released
 

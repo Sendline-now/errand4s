@@ -8,8 +8,9 @@ import scala.jdk.CollectionConverters.given
 import scala.util.control.NonFatal
 
 import org.bson.{BsonDateTime, BsonDocument, BsonInt32, BsonNull, BsonValue}
-import com.mongodb.{MongoCommandException, WriteConcern}
-import com.mongodb.client.model.{FindOneAndUpdateOptions, IndexOptions, ReturnDocument, UpdateOptions}
+import com.mongodb.bulk.BulkWriteResult
+import com.mongodb.{MongoBulkWriteException, MongoCommandException, WriteConcern}
+import com.mongodb.client.model.{BulkWriteOptions, FindOneAndUpdateOptions, IndexOptions, ReturnDocument, UpdateOneModel, UpdateOptions}
 import com.mongodb.client.result.{DeleteResult, UpdateResult}
 import com.mongodb.reactivestreams.client.{ClientSession, MongoCollection as RSMongoCollection}
 
@@ -68,28 +69,21 @@ final class MongoErrands[F[*], S[*]] private (
         codec.encode(submission.payload) match
           case Left(error)    => F.raiseError(error)
           case Right(payload) =>
-            val keyValue = normalized(key)
-            val runId    = id.getOrElse(RunIds.newId())
-            val nonce    = RunIds.newId().value
-            val strict   = submission.errand.effectiveKeyScope(keyScope) == KeyScope.PendingAndRunning
-            val inserted = List(doc("$set" -> doc(enqueueFields(submission, payload, runId, keyValue.filter(_ => strict), keyValue, after, nonce)*)))
-            val counted  = List(doc("$set" -> doc(enqueuesField)))
-            val byId     = doc("_id" -> str(runId.value))
+            val plan    = enqueuePlan(submission, payload, after, normalized(key), id)
+            val counted = List(doc("$set" -> doc(enqueuesField)))
 
             def upsert(filter: BsonDocument): F[Enqueued] =
-              F.flatMap(enqueueWrite(session, filter, inserted, upsert = true, nonce)) {
+              F.flatMap(enqueueWrite(session, filter, plan.inserted, upsert = true, plan.nonce)) {
                 case Some(enqueued) => F.pure(enqueued)
                 case None           => F.raiseError(IllegalStateException("the enqueue upsert returned no document"))
               }
 
-            def once: F[Enqueued] = keyValue match
-              case None          => upsert(byId)
-              case Some(keyText) =>
-                val states = if strict then List("pending", "running") else List("pending")
-                val byKey  = doc("name" -> str(submission.errand.name), "key" -> str(keyText), "state" -> inStrings(states))
+            def once: F[Enqueued] = plan.byKey match
+              case None        => upsert(plan.byId)
+              case Some(byKey) =>
                 if id.isEmpty then upsert(byKey)
                 else
-                  F.flatMap(enqueueWrite(session, byId, counted, upsert = false, nonce)) {
+                  F.flatMap(enqueueWrite(session, plan.byId, counted, upsert = false, plan.nonce)) {
                     case Some(existing) => F.pure(existing)
                     case None           => upsert(byKey)
                   }
@@ -104,6 +98,97 @@ final class MongoErrands[F[*], S[*]] private (
       }) { enqueued =>
         if tx.transaction.isEmpty then LocalWakeup.signal(this)
         enqueued
+      }
+
+  override def enqueueAll[A](entries: Iterable[(Submission[A], EnqueueOptions)])(using
+      F: Effect[F],
+      codec: Codec[A, BsonValue],
+      tx: TxContext[ClientSession],
+  ): F[List[Enqueued]] =
+    val items   = entries.toVector
+    val encoded = items.map((submission, _) => codec.encode(submission.payload))
+    if items.isEmpty then F.pure(Nil)
+    else if items.exists((submission, _) => submission.errand.name.trim.isEmpty) then F.raiseError(IllegalArgumentException("errand name must not be empty"))
+    else
+      encoded.collectFirst { case Left(error) => error } match
+        case Some(error) => F.raiseError(error)
+        case None        =>
+          val payloads = encoded.collect { case Right(payload) => payload }
+          val plans    = items.zip(payloads).map { case ((submission, options), payload) => enqueuePlan(submission, payload, options.after, options.key, options.id) }
+          val bulk     = plans.indices.filter(index => items(index)._2.id.isEmpty || plans(index).byKey.isEmpty).toVector
+          F.map(checkTransaction(tx).flatMap { session =>
+            F.flatMap(bulkUpsert(session, bulk.map(plans))) { (upserted, failed) =>
+              val matched = bulk.indices.filterNot(position => upserted(position) || failed(position)).map(bulk).toVector
+              F.flatMap(alreadyQueued(session, matched.map(plans))) { found =>
+                val queued = upserted.map(position => bulk(position) -> Enqueued.Queued(plans(bulk(position)).runId)).toMap
+                val known  = queued ++ matched.zip(found).collect { case (index, Some(enqueued)) => index -> enqueued }
+                val rest   = plans.indices.filterNot(known.contains).toList
+
+                def one(remaining: List[Int], done: Map[Int, Enqueued]): F[Map[Int, Enqueued]] =
+                  remaining match
+                    case Nil           => F.pure(done)
+                    case index :: tail => F.flatMap(enqueue(items(index)._1, items(index)._2))(enqueued => one(tail, done.updated(index, enqueued)))
+
+                F.map(one(rest, known))(all => plans.indices.toList.map(all))
+              }
+            }
+          }) { enqueued =>
+            if tx.transaction.isEmpty then LocalWakeup.signal(this)
+            enqueued
+          }
+
+  private final case class EnqueuePlan(runId: RunId, nonce: String, inserted: List[BsonDocument], byId: BsonDocument, byKey: Option[BsonDocument], states: List[String]):
+    def filter: BsonDocument = byKey.getOrElse(byId)
+
+  private def enqueuePlan[A](submission: Submission[A], payload: BsonValue, after: FiniteDuration, key: Option[String], id: Option[RunId]): EnqueuePlan =
+    val runId  = id.getOrElse(RunIds.newId())
+    val nonce  = RunIds.newId().value
+    val strict = submission.errand.effectiveKeyScope(keyScope) == KeyScope.PendingAndRunning
+    val states = if strict then List("pending", "running") else List("pending")
+    val fields = enqueueFields(submission, payload, runId, key.filter(_ => strict), key, after, nonce)
+    val byKey  = key.map(keyText => doc("name" -> str(submission.errand.name), "key" -> str(keyText), "state" -> inStrings(states)))
+    EnqueuePlan(runId, nonce, List(doc("$set" -> doc(fields*))), doc("_id" -> str(runId.value)), byKey, states)
+
+  private def bulkUpsert(session: Option[ClientSession], plans: Vector[EnqueuePlan])(using F: Effect[F]): F[(Set[Int], Set[Int])] =
+    def upserted(result: BulkWriteResult): Set[Int] = result.getUpserts.asScala.map(_.getIndex).toSet
+    if plans.isEmpty then F.pure((Set.empty, Set.empty))
+    else
+      val models  = plans.map(plan => UpdateOneModel[BsonDocument](plan.filter, plan.inserted.asJava, UpdateOptions().upsert(true))).asJava
+      val options = BulkWriteOptions().ordered(false)
+      val written = bridge.one {
+        session match
+          case Some(value) => runsRaw.bulkWrite(value, models, options)
+          case None        => runsRaw.bulkWrite(models, options)
+      }
+      F.handleErrorWith(F.map(written)(result => (upserted(result), Set.empty[Int]))) {
+        case error: MongoBulkWriteException if session.isEmpty && error.getWriteConcernError == null && error.getWriteErrors.asScala.forall(_.getCode == 11000) =>
+          F.pure((upserted(error.getWriteResult), error.getWriteErrors.asScala.map(_.getIndex).toSet))
+        case error                                                                                                                                              => F.raiseError(error)
+      }
+
+  private def alreadyQueued(session: Option[ClientSession], plans: Vector[EnqueuePlan])(using F: Effect[F]): F[Vector[Option[Enqueued]]] =
+    if plans.isEmpty then F.pure(Vector.empty)
+    else
+      val filter = doc("$or" -> arr(plans.map(_.filter)*))
+      val found  = bridge.list {
+        session match
+          case Some(value) => runsRaw.find(value, filter, classOf[BsonDocument])
+          case None        => runsRaw.find(filter, classOf[BsonDocument])
+      }
+      F.map(found) { documents =>
+        def text(document: BsonDocument, name: String): Option[String] = Option(document.get(name)).filter(_.isString).map(_.asString.getValue)
+        def createdAt(document: BsonDocument): Long                    = Option(document.get("createdAt")).filter(_.isDateTime).fold(0L)(_.asDateTime.getValue)
+        plans.map { plan =>
+          val candidates = plan.byKey match
+            case None        => documents.filter(document => idOf(document).contains(plan.runId.value))
+            case Some(byKey) =>
+              documents.filter { document =>
+                text(document, "name") == text(byKey, "name") && text(document, "key") == text(byKey, "key") && text(document, "state").exists(plan.states.contains)
+              }
+          candidates.sortBy(document => -createdAt(document)).headOption.flatMap { document =>
+            idOf(document).map(id => Enqueued.AlreadyQueued(RunId(id), decodeRunState(document.getString("state").getValue)))
+          }
+        }
       }
 
   private val enqueuesField: (String, BsonValue) = "enqueues" -> add(doc("$ifNull" -> arr(field("enqueues"), long(0L))), long(1L))

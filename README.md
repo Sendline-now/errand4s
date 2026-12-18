@@ -148,6 +148,17 @@ lost. `KeyScope.PendingAndRunning` is the strict mode. An id of your own, as in
 `errands.enqueueAuto(sendLetter(letter), id = RunId(s"letter:${letter.id}"))`, is queued once however often it is
 enqueued, and the answer tells the state of the existing run. More in [Keys](docs/keys.md).
 
+### Many at once
+
+```scala
+errands.enqueueAllAuto(letters.map(sendLetter(_)))
+errands.enqueueAllAuto(feeds.map(feed => refreshFeed(feed) -> EnqueueOptions.default.withKey(s"feed:${feed.id}")))
+```
+
+`enqueueAll` and `enqueueAllAuto` take a list and answer one `Enqueued` for each entry, in the same order. On MongoDB
+the list is one bulk write, and keys and ids work as they do one at a time. When some entries are already queued, one
+more read finds their runs. Inside `client.withTransaction`, `enqueueAll` joins the transaction.
+
 ### Retries and handlers
 
 ```scala
