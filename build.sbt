@@ -263,12 +263,35 @@ lazy val benchmarks = project
   .settings(unpublished)
   .settings(
     name := "errand4s-benchmarks",
+    Jmh / dependencyClasspath += Attributed.blank((Compile / packageBin).value),
+    libraryDependencies ++= Seq(
+      Dependencies.Benchmarks.mongo4sMedeia,
+      Dependencies.Benchmarks.medeia,
+    ),
+  )
+  .dependsOn(core, mongo)
+
+lazy val clientBenchmarks = project
+  .in(file("benchmarks/client"))
+  .enablePlugins(JmhPlugin)
+  .settings(commonSettings)
+  .settings(unpublished)
+  .settings(
+    name := "errand4s-client-benchmarks",
+    Jmh / dependencyClasspath += Attributed.blank((Compile / packageBin).value),
     libraryDependencies ++= Seq(
       Dependencies.Cats.catsEffect3,
       Dependencies.Mongo4s.cats,
+      Dependencies.Mongo4s.zio,
+      Dependencies.Mongo4s.kyo,
+      Dependencies.Mongo4s.rapid,
+      Dependencies.Benchmarks.driverSync,
+      Dependencies.Benchmarks.jobrunr,
+      Dependencies.Benchmarks.jackson,
+      Dependencies.Benchmarks.jacksonTime,
     ),
   )
-  .dependsOn(core, mongo, cats, testkit)
+  .dependsOn(benchmarks, core, mongo, cats, zio, kyo, rapid, testkit)
 
 lazy val root = project
   .in(file("."))
@@ -277,4 +300,4 @@ lazy val root = project
   .settings(
     name := "errand4s",
   )
-  .aggregate(core, cats, zio, kyo, rapid, testkit, mongo, metrics4sIntegration, grafana, logging4sIntegration, examples, benchmarks)
+  .aggregate(core, cats, zio, kyo, rapid, testkit, mongo, metrics4sIntegration, grafana, logging4sIntegration, examples, benchmarks, clientBenchmarks)
