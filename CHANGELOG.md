@@ -5,6 +5,21 @@
 Notable changes per release. Binary compatibility rules and upgrade notes are in
 [COMPATIBILITY.md](COMPATIBILITY.md); what is left out is in [ROADMAP.md](ROADMAP.md).
 
+## 0.2.1
+
+A patch release. Binary compatible with 0.2.0, which MiMa now checks; the API, the stored documents and the indexes
+are the same.
+
+### Changed
+
+- A busy Runner wakes within a millisecond of a handler finishing. With every slot taken it used to yield and then
+  sleep up to 10 ms without looking at the slots, and with a second errand it slept in steps of 50 ms. One slot ran
+  1,000 empty jobs on a MongoDB replica set in 13.1 s, and now in 3.9 s; with a second, idle errand in 29.8 s, and now
+  in 4.8 s.
+- A poll sends fewer commands. A Runner with one errand no longer asks which kinds have work, and takes at once. Due
+  schedules are found with `$$NOW`, at most once per `pollEvery`, so the server's time is read only when a schedule is
+  due. A poll that finds nothing on one errand is now one `findAndModify` instead of five commands.
+
 ## 0.2.0
 
 A minor release that breaks `0.1.0`; see [COMPATIBILITY.md](COMPATIBILITY.md#migration-from-010) for the upgrade
