@@ -232,7 +232,7 @@ final class Runner[F[*], E] private (
       val freeTotal = handlers.foldLeft(0)((total, handler) => total + math.max(0, handler.concurrent - state.activeFor(handler.name)))
       if freeTotal == 0 && !state.active.isEmpty then
         if state.spin.getAndIncrement() < 1000 then F.flatMap(F.sleep(Duration.Zero))(_ => loop(state, names, worker))
-        else F.flatMap(F.sleep(slotPause))(_ => loop(state, names, worker))
+        else F.flatMap(sleepWithWake(state, slotPause))(_ => loop(state, names, worker))
       else
         val polled: F[Option[Boolean]] = F.handleErrorWith(F.map(pollOnce(state, names, worker))(claimed => Option(claimed))) { error =>
           if error.isInstanceOf[InterruptedException] then F.raiseError(error)
@@ -261,7 +261,8 @@ final class Runner[F[*], E] private (
   private def sleepWithWake(state: RunnerState[F, E], duration: FiniteDuration)(using F: Effect[F]): F[Unit] =
     if state.wake.getAndSet(false) then F.unit
     else
-      val chunk = FiniteDuration(math.max(1L, math.min(50L, duration.toMillis)), TimeUnit.MILLISECONDS)
+      val step  = if state.active.isEmpty then 50L else 1L
+      val chunk = FiniteDuration(math.max(1L, math.min(step, duration.toMillis)), TimeUnit.MILLISECONDS)
       F.flatMap(F.sleep(chunk)) { _ =>
         if state.wake.getAndSet(false) then F.unit
         else if duration > chunk then sleepWithWake(state, duration - chunk)
