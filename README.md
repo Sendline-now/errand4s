@@ -228,9 +228,16 @@ On MongoDB, a one-node replica set on the same machine, with a handler that does
 
 <!-- report:headline -->
 
+| On MongoDB | Plain driver | **errand4s** | JobRunr |
+| --- | ---: | ---: | ---: |
+| Enqueue one job | 1.02 ms | 1.32 ms | 1.11 ms |
+| Run 1,000 jobs, 8 slots | 0.49 s | 1.76 s | 1.13 s |
+| From enqueue to the handler, median | — | 0.04 s | 1.88 s |
+
 <!-- /report -->
 
-<!-- after the run: one or two sentences: where errand4s is ahead of JobRunr, where it is behind (enqueueing 100 jobs one call at a time against JobRunr's batch is the likely one), and how far it is from the plain driver loop -->
+errand4s starts a job sooner than JobRunr and runs one slot as fast; JobRunr is faster with 8 slots and far faster at
+enqueueing a batch, which errand4s does one call at a time. Most of the time is the database.
 
 [BENCHMARKS.md](BENCHMARKS.md) has the other operations, the time from an enqueue to the handler, two errands in one
 Runner, the in-memory store, the codecs, the four runtimes and how to run it yourself.
