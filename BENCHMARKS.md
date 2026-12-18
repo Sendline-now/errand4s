@@ -325,7 +325,7 @@ smaller differences as none.
 
 | | |
 | --- | --- |
-| Machine | Intel Core i7-13700KF, 64 GB RAM, Ubuntu 24.04 in WSL 2 |
+| Machine | Intel Core i7-13700KF, Ubuntu 24.04 in WSL 2 with 31 GB of memory |
 | MongoDB | 8.2.12, a one-node replica set, 2 GB cache |
 | JVM | Temurin 25.0.5.1, G1, a 1 GB heap |
 | Libraries | mongo4s 7.1.0, Java driver 5.17.0, JobRunr 9.1.0, Jackson 2.23.1, medeia 1.0.10 |
