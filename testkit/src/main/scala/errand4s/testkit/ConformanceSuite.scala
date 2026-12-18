@@ -579,6 +579,8 @@ final class ConformanceSuite[F[*], Tx, A](
                      ensure(first == Enqueued.Queued(id), s"a new id in a batch returned $first")
                      ensure(second == Enqueued.AlreadyQueued(id), s"an id repeated in a batch returned $second")
                    case other                                                                            => throw AssertionError(s"a batch returned $other")
+      plain   <- errands.inspect(results.head.id)
+      _        = ensure(plain.exists(run => run.state == RunState.Pending && run.attempts == 0 && run.maxAttempts == 3), s"a new run from a batch was stored as $plain")
       later   <- errands.enqueueAll(List(errand(name)(payload)), 1.hour)(using F, codec, tx)
       _        = ensure(later.forall(_.isNew) && later.size == 1, s"a delayed batch returned $later")
       claims  <- take(name)

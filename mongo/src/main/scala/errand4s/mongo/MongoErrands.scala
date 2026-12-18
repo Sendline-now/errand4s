@@ -10,7 +10,7 @@ import scala.util.control.NonFatal
 import org.bson.{BsonDateTime, BsonDocument, BsonInt32, BsonNull, BsonValue}
 import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.{MongoBulkWriteException, MongoCommandException, WriteConcern}
-import com.mongodb.client.model.{BulkWriteOptions, FindOneAndUpdateOptions, IndexOptions, ReturnDocument, UpdateOneModel, UpdateOptions}
+import com.mongodb.client.model.{BulkWriteOptions, FindOneAndUpdateOptions, IndexOptions, InsertManyOptions, ReturnDocument, UpdateOneModel, UpdateOptions}
 import com.mongodb.client.result.{DeleteResult, UpdateResult}
 import com.mongodb.reactivestreams.client.{ClientSession, MongoCollection as RSMongoCollection}
 
@@ -113,16 +113,20 @@ final class MongoErrands[F[*], S[*]] private (
       encoded.collectFirst { case Left(error) => error } match
         case Some(error) => F.raiseError(error)
         case None        =>
-          val payloads = encoded.collect { case Right(payload) => payload }
-          val plans    = items.zip(payloads).map { case ((submission, options), payload) => enqueuePlan(submission, payload, options.after, options.key, options.id) }
-          val bulk     = plans.indices.filter(index => items(index)._2.id.isEmpty || plans(index).byKey.isEmpty).toVector
+          val payloads     = encoded.collect { case Right(payload) => payload }
+          val plans        = items.zip(payloads).map { case ((submission, options), payload) => enqueuePlan(submission, payload, options.after, options.key, options.id) }
+          val plain        = plans.indices.filter(index => items(index)._2.id.isEmpty && plans(index).byKey.isEmpty).toVector
+          val plainIndexes = plain.toSet
+          val bulk         = plans.indices.filter(index => !plainIndexes(index) && (items(index)._2.id.isEmpty || plans(index).byKey.isEmpty)).toVector
           F.map(checkTransaction(tx).flatMap { session =>
-            F.flatMap(bulkUpsert(session, bulk.map(plans))) { (upserted, failed) =>
+            val fresh = plain.map(index => (items(index)._1, items(index)._2.after, payloads(index), plans(index)))
+            F.flatMap(F.flatMap(insertRuns(session, fresh))(_ => bulkUpsert(session, bulk.map(plans)))) { (upserted, failed) =>
               val matched = bulk.indices.filterNot(position => upserted(position) || failed(position)).map(bulk).toVector
               F.flatMap(alreadyQueued(session, matched.map(plans))) { found =>
-                val queued = upserted.map(position => bulk(position) -> Enqueued.Queued(plans(bulk(position)).runId)).toMap
-                val known  = queued ++ matched.zip(found).collect { case (index, Some(enqueued)) => index -> enqueued }
-                val rest   = plans.indices.filterNot(known.contains).toList
+                val inserted = plain.map(index => index -> Enqueued.Queued(plans(index).runId)).toMap
+                val queued   = inserted ++ upserted.map(position => bulk(position) -> Enqueued.Queued(plans(bulk(position)).runId))
+                val known    = queued ++ matched.zip(found).collect { case (index, Some(enqueued)) => index -> enqueued }
+                val rest     = plans.indices.filterNot(known.contains).toList
 
                 def one(remaining: List[Int], done: Map[Int, Enqueued]): F[Map[Int, Enqueued]] =
                   remaining match
@@ -148,6 +152,35 @@ final class MongoErrands[F[*], S[*]] private (
     val fields = enqueueFields(submission, payload, runId, key.filter(_ => strict), key, after, nonce)
     val byKey  = key.map(keyText => doc("name" -> str(submission.errand.name), "key" -> str(keyText), "state" -> inStrings(states)))
     EnqueuePlan(runId, nonce, List(doc("$set" -> doc(fields*))), doc("_id" -> str(runId.value)), byKey, states)
+
+  private def insertRuns(session: Option[ClientSession], fresh: Vector[(Submission[?], FiniteDuration, BsonValue, EnqueuePlan)])(using F: Effect[F]): F[Unit] =
+    def run(submission: Submission[?], after: FiniteDuration, payload: BsonValue, plan: EnqueuePlan, current: Instant): BsonDocument =
+      doc(
+        "_id"             -> str(plan.runId.value),
+        "name"            -> str(submission.errand.name),
+        "payload"         -> payload,
+        "state"           -> str("pending"),
+        "runAt"           -> new BsonDateTime(current.toEpochMilli + after.toMillis),
+        "createdAt"       -> new BsonDateTime(current.toEpochMilli),
+        "attempts"        -> int(0),
+        "maxAttempts"     -> int(submission.errand.retryPolicy.attempts),
+        "retry"           -> encodeRetry(submission.errand.retryPolicy),
+        "leaseToken"      -> long(0L),
+        "retentionMillis" -> long(submission.errand.retention.getOrElse(retention).toMillis),
+        "nonce"           -> str(plan.nonce),
+        "enqueues"        -> long(1L),
+      )
+    if fresh.isEmpty then F.unit
+    else
+      F.flatMap(now) { current =>
+        val documents = fresh.map((submission, after, payload, plan) => run(submission, after, payload, plan, current)).asJava
+        val options   = InsertManyOptions().ordered(false)
+        F.void(bridge.one {
+          session match
+            case Some(value) => runsRaw.insertMany(value, documents, options)
+            case None        => runsRaw.insertMany(documents, options)
+        })
+      }
 
   private def bulkUpsert(session: Option[ClientSession], plans: Vector[EnqueuePlan])(using F: Effect[F]): F[(Set[Int], Set[Int])] =
     def upserted(result: BulkWriteResult): Set[Int] = result.getUpserts.asScala.map(_.getIndex).toSet
