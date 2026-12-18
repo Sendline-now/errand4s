@@ -141,17 +141,24 @@ final class MongoErrands[F[*], S[*]] private (
             enqueued
           }
 
-  private final case class EnqueuePlan(runId: RunId, nonce: String, inserted: List[BsonDocument], byId: BsonDocument, byKey: Option[BsonDocument], states: List[String]):
-    def filter: BsonDocument = byKey.getOrElse(byId)
+  private final class EnqueuePlan(
+      val runId: RunId,
+      val nonce: String,
+      pipeline: () => List[BsonDocument],
+      val byKey: Option[BsonDocument],
+      val states: List[String],
+  ):
+    lazy val inserted: List[BsonDocument] = pipeline()
+    def byId: BsonDocument                = doc("_id" -> str(runId.value))
+    def filter: BsonDocument              = byKey.getOrElse(byId)
 
   private def enqueuePlan[A](submission: Submission[A], payload: BsonValue, after: FiniteDuration, key: Option[String], id: Option[RunId]): EnqueuePlan =
     val runId  = id.getOrElse(RunIds.newId())
     val nonce  = RunIds.newId().value
     val strict = submission.errand.effectiveKeyScope(keyScope) == KeyScope.PendingAndRunning
     val states = if strict then List("pending", "running") else List("pending")
-    val fields = enqueueFields(submission, payload, runId, key.filter(_ => strict), key, after, nonce)
     val byKey  = key.map(keyText => doc("name" -> str(submission.errand.name), "key" -> str(keyText), "state" -> inStrings(states)))
-    EnqueuePlan(runId, nonce, List(doc("$set" -> doc(fields*))), doc("_id" -> str(runId.value)), byKey, states)
+    EnqueuePlan(runId, nonce, () => List(doc("$set" -> doc(enqueueFields(submission, payload, runId, key.filter(_ => strict), key, after, nonce)*))), byKey, states)
 
   private def insertRuns(session: Option[ClientSession], fresh: Vector[(Submission[?], FiniteDuration, BsonValue, EnqueuePlan)])(using F: Effect[F]): F[Unit] =
     def run(submission: Submission[?], after: FiniteDuration, payload: BsonValue, plan: EnqueuePlan, current: Instant): BsonDocument =
