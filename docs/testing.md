@@ -7,7 +7,7 @@ The in-memory store is not a mock returning canned answers: it implements leases
 keys, transactions, schedules, dead letters, cancellation and TTL under the same `Errands` interface as Mongo.
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.2.0" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.2.1" % Test
 ```
 
 ```scala
