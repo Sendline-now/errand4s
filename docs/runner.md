@@ -140,11 +140,10 @@ retry and dead lines remain at info/warn. `ErrandLogging` does not log payloads.
 
 Expired leases are reclaimed on the slower `reclaimEvery` cadence (default 30 seconds): on those polls
 `includeExpired` is true and `reap(handledNames)` is called once before `actionable`. Between them only pending-due work is queried. A poll that took over expired runs looks for more at once, so the runs of
-a crashed copy do not wait for `reclaimEvery` one by one. A poll compares with the server's clock inside its queries
-(`$$NOW`), so it does not ask the server for the time first. A poll that finds nothing sends at most two small
-commands, however many kinds are registered: the due schedules, once per `pollEvery`, and one `distinct`; with one
-kind there is no `distinct`, and the poll is the one `take` that finds nothing. The server's time is read only to
-advance a schedule that is due.
+a crashed copy do not wait for `reclaimEvery` one by one. With one registered kind, a poll
+that finds nothing is one `take` that finds nothing, plus the due schedules once per `pollEvery`. With more kinds it
+first asks which have work: the server's time and one `distinct`. The schedules are found with `$$NOW`, so the
+server's time is read for them only when one is due.
 
 `reap` moves only expired running runs whose attempts are exhausted to `dead` with `FailureKind.Abandoned`. `RunnerEvent.Abandoned(count)` tells how many there were. An
 expired running run with attempts left is simply claimable by the next `take(..., includeExpired = true)`, with
