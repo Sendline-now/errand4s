@@ -135,6 +135,27 @@ trait ErrandPosting[F[*], Tx]:
   def enqueueAuto[A](submission: Submission[A], options: EnqueueOptions)(using Effect[F], Codec[A, Encoded]): F[Enqueued] =
     enqueueAuto(submission, options.after, options.key, options.id)
 
+  def enqueueAll[A](entries: Iterable[(Submission[A], EnqueueOptions)])(using F: Effect[F], codec: Codec[A, Encoded], tx: TxContext[Tx]): F[List[Enqueued]] =
+    def loop(remaining: List[(Submission[A], EnqueueOptions)], done: List[Enqueued]): F[List[Enqueued]] =
+      remaining match
+        case Nil                           => F.pure(done.reverse)
+        case (submission, options) :: rest => F.flatMap(enqueue(submission, options))(enqueued => loop(rest, enqueued :: done))
+    loop(entries.toList, Nil)
+
+  def enqueueAll[A](submissions: Iterable[Submission[A]], after: FiniteDuration = Duration.Zero)(using
+      F: Effect[F],
+      codec: Codec[A, Encoded],
+      tx: TxContext[Tx],
+  ): F[List[Enqueued]] =
+    if after.toMillis < 0 then F.raiseError(IllegalArgumentException("after must not be negative"))
+    else enqueueAll(submissions.map(_ -> EnqueueOptions.default.withAfter(after)))
+
+  def enqueueAllAuto[A](entries: Iterable[(Submission[A], EnqueueOptions)])(using Effect[F], Codec[A, Encoded]): F[List[Enqueued]] =
+    enqueueAll(entries)(using summon[Effect[F]], summon[Codec[A, Encoded]], TxContext.none)
+
+  def enqueueAllAuto[A](submissions: Iterable[Submission[A]], after: FiniteDuration = Duration.Zero)(using Effect[F], Codec[A, Encoded]): F[List[Enqueued]] =
+    enqueueAll(submissions, after)(using summon[Effect[F]], summon[Codec[A, Encoded]], TxContext.none)
+
   def schedule[A](submission: Submission[A], rule: ScheduleRule, missed: Missed = Missed.Once, id: Option[ScheduleId] = None)(using
       Effect[F],
       Codec[A, Encoded],

@@ -37,7 +37,7 @@ final class MongoErrandStack[F[*], S[*]](client: MongoClient[F, S], run: Run[F],
 
   def enqueueOne(letter: Letter): Any = run(posting.enqueueAuto(Stack.letters(letter)))
 
-  def enqueueMany(batch: List[Letter]): Any = run(F.foreach(batch)(letter => F.void(posting.enqueueAuto(Stack.letters(letter)))))
+  def enqueueMany(batch: List[Letter]): Any = run(posting.enqueueAllAuto(batch.map(Stack.letters(_))))
 
   def enqueueExisting(letter: Letter): Any = run(posting.enqueueAuto(Stack.letters(letter), key = Stack.ExistingKey))
 
@@ -73,7 +73,7 @@ final class MemoryErrandStack(using F: Effect[IO]) extends Stack:
 
   def enqueueMany(batch: List[Letter]): Any =
     renewEvery(batch.size)
-    F.foreach(batch)(letter => F.void(errands.enqueueAuto(Stack.letters(letter)))).unsafeRunSync()
+    errands.enqueueAllAuto(batch.map(Stack.letters(_))).unsafeRunSync()
 
   def enqueueExisting(letter: Letter): Any = errands.enqueueAuto(Stack.letters(letter), key = Stack.ExistingKey).unsafeRunSync()
 
