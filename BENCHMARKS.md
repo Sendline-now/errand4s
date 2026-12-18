@@ -89,8 +89,7 @@ also decides whether the job is new, which the server takes 0.3 ms longer to do 
 queued costs as much as a new job, because errand4s counts the repeat on the waiting job, and that is a write; the
 plain loop and JobRunr write nothing then and answer in 0.15 and 0.16 ms. A hundred jobs take 3.5 ms with
 `enqueueAll`, 10% more than JobRunr and 1.5 ms more than a bare `insertMany`: one more round trip for the server's time,
-and documents with more fields. Before `enqueueAll`, in errand4s 0.2.1, they were a hundred round trips and took
-132 ms.
+and documents with more fields.
 
 ### Running jobs
 
