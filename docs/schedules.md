@@ -132,7 +132,8 @@ finishes step 4. A crash during step 3 is handled the same way. Every step is a 
 works on a standalone MongoDB, which is why the protocol does not rely on a transaction or a change stream. The
 schedule collection is tiny; it has an index on `nextAt`.
 
-`Runner` calls `advanceSchedules(handledNames, missedGrace)` on each poll. Calling it more often is safe: the
+`Runner` calls `advanceSchedules(handledNames, missedGrace)` at most once per `pollEvery`, so a due occurrence is
+queued within about `pollEvery`, as it is when the Runner is idle. Calling it more often is safe: the
 first copy through the window performs the work and the others find no due definition or lose the
 compare-and-set. See [Runner](runner.md#what-the-loop-does).
 

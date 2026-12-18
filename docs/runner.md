@@ -78,7 +78,7 @@ an errand with the payload type its handler expects. See [Errands and retries](e
    advance a schedule.
 2. A failed poll (store unavailable, primary step-up, a transient driver error) is caught: the Runner reports
    `RunnerEvent.PollFailed`, waits and polls again. It does not stop; only cancellation stops the loop.
-3. On each poll advance the due schedules and ask `actionable(handledNames, includeExpired)` which kinds have something to take. That is one question for all registered kinds, not one per kind. If a kind has free slots, call
+3. Advance the due schedules, at most once per `pollEvery`. With more than one registered kind, ask `actionable(handledNames, includeExpired)` which kinds have something to take: one question for all of them, not one per kind. With one kind, skip the question and try to take. If a kind has free slots, call
    `take(upTo = free, of = Set(name), worker, lease, includeExpired)` for that kind. One kind at a time gives the
    oldest-due order per kind and prevents a busy kind from starving a rare one.
 4. Decode each claimed payload with the codec registered for its name, including a decoder that throws. A decode
@@ -140,8 +140,11 @@ retry and dead lines remain at info/warn. `ErrandLogging` does not log payloads.
 
 Expired leases are reclaimed on the slower `reclaimEvery` cadence (default 30 seconds): on those polls
 `includeExpired` is true and `reap(handledNames)` is called once before `actionable`. Between them only pending-due work is queried. A poll that took over expired runs looks for more at once, so the runs of
-a crashed copy do not wait for `reclaimEvery` one by one. A poll that finds nothing sends four small commands, however
-many kinds are registered: the server's time and the due schedules, then the server's time and one `distinct`.
+a crashed copy do not wait for `reclaimEvery` one by one. A poll compares with the server's clock inside its queries
+(`$$NOW`), so it does not ask the server for the time first. A poll that finds nothing sends at most two small
+commands, however many kinds are registered: the due schedules, once per `pollEvery`, and one `distinct`; with one
+kind there is no `distinct`, and the poll is the one `take` that finds nothing. The server's time is read only to
+advance a schedule that is due.
 
 `reap` moves only expired running runs whose attempts are exhausted to `dead` with `FailureKind.Abandoned`. `RunnerEvent.Abandoned(count)` tells how many there were. An
 expired running run with attempts left is simply claimable by the next `take(..., includeExpired = true)`, with
