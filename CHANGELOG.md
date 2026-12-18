@@ -5,6 +5,22 @@
 Notable changes per release. Binary compatibility rules and upgrade notes are in
 [COMPATIBILITY.md](COMPATIBILITY.md); what is left out is in [ROADMAP.md](ROADMAP.md).
 
+## 0.3.0
+
+Binary compatible with 0.2.x, which MiMa checks: this release only adds to the API. The stored documents and the
+indexes are the same.
+
+### Added
+
+- `enqueueAll` and `enqueueAllAuto` enqueue a list and answer one `Enqueued` per entry, in order. They take a list of
+  submissions and an optional `after`, or pairs of a submission and its `EnqueueOptions`. Keys and ids follow the same
+  rules as a single enqueue, also when one repeats inside the list. On MongoDB the entries without a key or an id are
+  one `insertMany`, with the server's time read once, and the others one unordered bulk write of upserts; an entry with
+  both an id and a key is enqueued on its own. The in-memory store enqueues the entries one after another.
+
+  Enqueueing 100 jobs took 132 ms one call at a time and takes 4.9 ms with `enqueueAll`, in a run where JobRunr took
+  4.1 ms and a plain `insertMany` 3.0 ms.
+
 ## 0.2.1
 
 A patch release. Binary compatible with 0.2.0, which MiMa now checks; the API, the stored documents and the indexes
