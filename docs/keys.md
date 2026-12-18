@@ -115,6 +115,10 @@ looked up in one read. An entry with both an id and a key is enqueued on its own
 id has to be checked before the key; so is an entry that lost a duplicate-key race, which is retried as a single
 enqueue would be. In a transaction a race aborts the transaction instead, as it does for a single enqueue.
 
+Outside a transaction a list is not written all or nothing. If the call fails, part of the list may already be queued,
+so a list that will be retried should carry keys or ids: a retry then finds the entries that were written and queues
+only the rest. Inside `client.withTransaction` the list commits or rolls back with the rest of the transaction.
+
 ## When the key is released
 
 The unique partial index includes only the states named by the scope:
