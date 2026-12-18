@@ -233,7 +233,7 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
     "stop when it is told to, even if it never has a reason to sleep" in {
       val store                                          = InMemoryErrands[F, Any](ManualClock())
       val polls                                          = AtomicInteger(0)
-      lazy val restless: Hooked[F, InMemoryTx[Any], Any] = hooked(store, RunnerHooks(beforeActionable = () => wake))
+      lazy val restless: Hooked[F, InMemoryTx[Any], Any] = hooked(store, RunnerHooks(beforeTake = () => wake))
       def wake: F[Unit]                                  = F.delay {
         polls.incrementAndGet(): Unit
         LocalWakeup.signal(restless)

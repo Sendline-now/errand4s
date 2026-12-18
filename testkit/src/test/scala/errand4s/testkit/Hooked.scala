@@ -7,7 +7,9 @@ import scala.concurrent.duration.FiniteDuration
 import errand4s.*
 
 private[errand4s] final class RunnerHooks[F[*]](
+    val beforeAdvance: () => F[Unit],
     val beforeActionable: () => F[Unit],
+    val beforeTake: () => F[Unit],
     val afterTake: () => F[Unit],
     val beforeFinish: () => F[Unit],
     val beforeExtend: () => F[Unit],
@@ -33,13 +35,14 @@ private[errand4s] final class Hooked[F[*], Tx, E](inner: Errands[F, Tx] { type E
 
   def unschedule(id: ScheduleId)(using Effect[F], TxContext[Tx]): F[Change] = inner.unschedule(id)
 
-  def advanceSchedules(of: Set[String], grace: FiniteDuration)(using Effect[F]): F[Int] = inner.advanceSchedules(of, grace)
+  def advanceSchedules(of: Set[String], grace: FiniteDuration)(using F: Effect[F]): F[Int] =
+    F.flatMap(hooks.beforeAdvance())(_ => inner.advanceSchedules(of, grace))
 
   def actionable(of: Set[String], includeExpired: Boolean)(using F: Effect[F]): F[List[String]] =
     F.flatMap(hooks.beforeActionable())(_ => inner.actionable(of, includeExpired))
 
   def take(upTo: Int, of: Set[String], worker: WorkerId, lease: FiniteDuration, includeExpired: Boolean)(using F: Effect[F]): F[List[Claimed[E]]] =
-    F.flatMap(inner.take(upTo, of, worker, lease, includeExpired))(claims => F.map(hooks.afterTake())(_ => claims))
+    F.flatMap(hooks.beforeTake())(_ => F.flatMap(inner.take(upTo, of, worker, lease, includeExpired))(claims => F.map(hooks.afterTake())(_ => claims)))
 
   def extend(claim: Claimed[E], by: FiniteDuration)(using F: Effect[F]): F[LeaseResult] =
     F.flatMap(hooks.beforeExtend())(_ => inner.extend(claim, by))
@@ -79,7 +82,9 @@ private[errand4s] final class Hooked[F[*], Tx, E](inner: Errands[F, Tx] { type E
 
 private[errand4s] object RunnerHooks:
   def apply[F[*]](
+      beforeAdvance: () => F[Unit] = null,
       beforeActionable: () => F[Unit] = null,
+      beforeTake: () => F[Unit] = null,
       afterTake: () => F[Unit] = null,
       beforeFinish: () => F[Unit] = null,
       beforeExtend: () => F[Unit] = null,
@@ -87,5 +92,13 @@ private[errand4s] object RunnerHooks:
   )(using F: Effect[F]): RunnerHooks[F] =
     def orNothing(hook: () => F[Unit]): () => F[Unit] = Option(hook).getOrElse(() => F.unit)
 
-    new RunnerHooks[F](orNothing(beforeActionable), orNothing(afterTake), orNothing(beforeFinish), orNothing(beforeExtend), orNothing(beforeReturn))
+    new RunnerHooks[F](
+      orNothing(beforeAdvance),
+      orNothing(beforeActionable),
+      orNothing(beforeTake),
+      orNothing(afterTake),
+      orNothing(beforeFinish),
+      orNothing(beforeExtend),
+      orNothing(beforeReturn)
+    )
   end apply
