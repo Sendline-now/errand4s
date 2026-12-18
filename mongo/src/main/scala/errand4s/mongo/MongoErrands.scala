@@ -721,8 +721,9 @@ final class MongoErrands[F[*], S[*]] private (
   private def listSchedules(doc: BsonDocument): F[List[BsonDocument]] =
     bridge.list(schedulesRaw.find(doc, classOf[BsonDocument]))
 
-  private def distinctNames(filter: BsonDocument): F[List[String]] =
-    bridge.list(runsRaw.distinct("name", filter, classOf[String]))
+  private def distinctNames(filter: BsonDocument)(using F: Effect[F]): F[List[String]] =
+    val pipeline = List(doc("$match" -> filter), doc("$group" -> doc("_id" -> field("name"))))
+    F.map(bridge.list(runsRaw.aggregate(pipeline.asJava, classOf[BsonDocument])))(_.map(_.getString("_id").getValue))
 
   private def upsertOccurrence(id: RunId, runDocument: BsonDocument)(using F: Effect[F]): F[Unit] =
     val update  = doc("$setOnInsert" -> runDocument)
