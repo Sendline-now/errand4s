@@ -1,6 +1,6 @@
 package errand4s
 
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.{CompletableFuture, ConcurrentHashMap}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 import java.util.concurrent.TimeUnit
 
@@ -32,7 +32,7 @@ private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]]
   val nextReclaim    = new AtomicLong(Long.MinValue)
   val nextAdvance    = new AtomicLong(Long.MinValue)
   val wake           = new AtomicBoolean(false)
-  val spin           = new AtomicInteger(0)
+  val waiter         = new AtomicReference[CompletableFuture[Unit]](null)
   val claimed        = new AtomicInteger(0)
   val active         = ConcurrentHashMap.newKeySet[InFlight[F, E]]()
   private val counts = new ConcurrentHashMap[String, AtomicInteger]()
@@ -56,8 +56,12 @@ private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]]
     if active.remove(inFlight) then
       val counter = counts.get(inFlight.handler.name)
       if counter != null then counter.decrementAndGet(): Unit
-      wake.set(true)
-      spin.set(0)
+      wakeUp()
+
+  def wakeUp(): Unit =
+    wake.set(true)
+    val waiting = waiter.get()
+    if waiting != null then waiting.complete(()): Unit
 
 final class Runner[F[*], E] private (
     val errands: ErrandExecution[F] { type Encoded = E },
@@ -192,7 +196,7 @@ final class Runner[F[*], E] private (
         val state        = new RunnerState[F, E](handlers, observers)
         val names        = handlers.map(_.name).toSet
         val worker       = WorkerId(s"${hostname()}:${ProcessHandle.current().pid()}:${RunIds.newId()}")
-        val registration = LocalWakeup.register(errands.asInstanceOf[AnyRef], () => state.wake.set(true): Unit)
+        val registration = LocalWakeup.register(errands.asInstanceOf[AnyRef], () => state.wakeUp())
         F.guarantee(loop(state, names, worker))(F.guarantee(shutdown(state))(F.delay(registration.close(): Unit)))
       }
 
@@ -231,9 +235,7 @@ final class Runner[F[*], E] private (
     if state.stopping.get() then F.unit
     else
       val freeTotal = handlers.foldLeft(0)((total, handler) => total + math.max(0, handler.concurrent - state.activeFor(handler.name)))
-      if freeTotal == 0 && !state.active.isEmpty then
-        if state.spin.getAndIncrement() < 1000 then F.flatMap(F.sleep(Duration.Zero))(_ => loop(state, names, worker))
-        else F.flatMap(sleepWithWake(state, slotPause))(_ => loop(state, names, worker))
+      if freeTotal == 0 && !state.active.isEmpty then F.flatMap(sleepWithWake(state, slotPause))(_ => loop(state, names, worker))
       else
         val polled: F[Option[Boolean]] = F.handleErrorWith(F.map(pollOnce(state, names, worker))(claimed => Option(claimed))) { error =>
           if error.isInstanceOf[InterruptedException] then F.raiseError(error)
@@ -260,15 +262,14 @@ final class Runner[F[*], E] private (
     }
 
   private def sleepWithWake(state: RunnerState[F, E], duration: FiniteDuration)(using F: Effect[F]): F[Unit] =
-    if state.wake.getAndSet(false) then F.unit
-    else
-      val step  = if state.active.isEmpty then 50L else 1L
-      val chunk = FiniteDuration(math.max(1L, math.min(step, duration.toMillis)), TimeUnit.MILLISECONDS)
-      F.flatMap(F.sleep(chunk)) { _ =>
-        if state.wake.getAndSet(false) then F.unit
-        else if duration > chunk then sleepWithWake(state, duration - chunk)
-        else F.unit
-      }
+    F.suspend {
+      val signal = new CompletableFuture[Unit]()
+      state.waiter.set(signal)
+      if state.wake.getAndSet(false) then F.unit
+      else
+        signal.completeOnTimeout((), math.max(1L, duration.toNanos), TimeUnit.NANOSECONDS): Unit
+        F.map(F.await(signal))(_ => state.wake.set(false))
+    }
 
   private def pollOnce(state: RunnerState[F, E], names: Set[String], worker: WorkerId)(using F: Effect[F]): F[Boolean] =
     F.flatMap(F.monotonic) { now =>

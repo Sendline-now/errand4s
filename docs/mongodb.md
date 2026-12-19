@@ -140,7 +140,8 @@ The store never reads a run and then writes it from core. Every state change is 
 document.
 
 * **Claim a pending run** — one `findOneAndUpdate` with sort `{runAt: 1, _id: 1}`, return-after, on the partial
-  pending index:
+  pending index. A `take` for several free slots sends that many claims at the same time. Each claim is atomic, so no
+  two of them get the same run, and one that finds nothing just returns nothing:
 
   ```javascript
   { state: "pending", name: { $in: names },

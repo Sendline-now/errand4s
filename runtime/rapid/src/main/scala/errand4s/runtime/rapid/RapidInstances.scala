@@ -1,6 +1,6 @@
 package errand4s.runtime.rapid
 
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.{CompletableFuture, TimeUnit}
 import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.FiniteDuration
@@ -23,6 +23,10 @@ trait TaskToEffectInstance:
     override def suspend[A](fa: => Task[A]): Task[A] = Task.defer(fa)
 
     override def sleep(duration: FiniteDuration): Task[Unit] = Task.sleep(duration)
+
+    override def await(signal: CompletableFuture[Unit]): Task[Unit] =
+      if TaskToEffectInstance.waitsOnThreads then Task(signal.get())
+      else super.await(signal)
 
     override def monotonic: Task[FiniteDuration] =
       Task.defer {
