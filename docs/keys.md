@@ -102,7 +102,8 @@ An `EnqueueOptions` value carries the delay, key and id together:
 
 `enqueueAll` takes pairs of a submission and its `EnqueueOptions`, and `enqueueAllAuto` does the same outside a
 transaction. Each entry follows the rules above, as if it were enqueued on its own and in list order: a key or an id
-that appears twice in one list is queued once, and the second entry answers `AlreadyQueued` with the first one's id.
+that appears twice in one list is queued once, and the second entry answers `AlreadyQueued` with the first one's id. An
+empty list answers an empty list and writes nothing.
 
 ```scala
 errands.enqueueAllAuto(feeds.map(feed => refreshFeed(feed) -> EnqueueOptions.default.withKey(s"feed:${feed.id}")))
