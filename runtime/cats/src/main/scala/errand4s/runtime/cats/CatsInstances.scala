@@ -1,5 +1,7 @@
 package errand4s.runtime.cats
 
+import java.util.concurrent.CompletableFuture
+
 import scala.concurrent.duration.FiniteDuration
 
 import cats.effect.kernel.{Async, Outcome}
@@ -15,11 +17,12 @@ trait AsyncToEffectInstance:
     def raiseError[A](error: Throwable): F[A]                    = F.raiseError(error)
     def handleErrorWith[A](fa: F[A])(f: Throwable => F[A]): F[A] = F.handleErrorWith(fa)(f)
 
-    override def suspend[A](fa: => F[A]): F[A]                 = F.defer(fa)
-    override def attempt[A](fa: F[A]): F[Either[Throwable, A]] = F.attempt(fa)
-    override def monotonic: F[FiniteDuration]                  = F.monotonic
-    override def sleep(duration: FiniteDuration): F[Unit]      = F.sleep(duration)
-    override def uncancelable[A](fa: F[A]): F[A]               = F.uncancelable(_ => fa)
+    override def suspend[A](fa: => F[A]): F[A]                   = F.defer(fa)
+    override def attempt[A](fa: F[A]): F[Either[Throwable, A]]   = F.attempt(fa)
+    override def monotonic: F[FiniteDuration]                    = F.monotonic
+    override def sleep(duration: FiniteDuration): F[Unit]        = F.sleep(duration)
+    override def uncancelable[A](fa: F[A]): F[A]                 = F.uncancelable(_ => fa)
+    override def await(signal: CompletableFuture[Unit]): F[Unit] = F.fromCompletableFuture(F.pure(signal))
 
     override def race[A, B](first: F[A], second: F[B]): F[Either[A, B]] = F.race(first, second)
 

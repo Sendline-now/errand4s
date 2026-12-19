@@ -26,6 +26,8 @@ trait KyoEffectInstance:
     override def sleep(duration: FiniteDuration): KIO[Unit] = Async.sleep(Duration.fromScala(duration))
     override def uncancelable[A](fa: KIO[A]): KIO[A]        = Async.uninterruptible(fa)
 
+    override def await(signal: CompletableFuture[Unit]): KIO[Unit] = Sync.defer(Abort.catching[Throwable](Async.fromCompletableFuture(signal)))
+
     override def race[A, B](first: KIO[A], second: KIO[B]): KIO[Either[A, B]] =
       val contenders = List[KIO[Either[A, B]]](map(first)(Left(_)), map(second)(Right(_)))
       Async.raceFirst[Throwable, Either[A, B], Any](contenders)

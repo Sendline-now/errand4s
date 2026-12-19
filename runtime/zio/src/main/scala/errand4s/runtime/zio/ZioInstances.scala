@@ -1,6 +1,6 @@
 package errand4s.runtime.zio
 
-import java.util.concurrent.{CancellationException, TimeUnit}
+import java.util.concurrent.{CancellationException, CompletableFuture, TimeUnit}
 
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
@@ -25,6 +25,7 @@ trait TaskToEffectInstance:
 
     override def race[A, B](first: Task[A], second: Task[B]): Task[Either[A, B]] = first.map(Left(_)).raceFirst(second.map(Right(_)))
     override def uncancelable[A](fa: Task[A]): Task[A]                           = ZIO.uninterruptible(fa)
+    override def await(signal: CompletableFuture[Unit]): Task[Unit]              = ZIO.fromCompletableFuture(signal)
 
     override def start[A](fa: Task[A]): Task[Fiber[Task, A]] =
       ZIO.interruptible(fa).forkDaemon.map { fiber =>

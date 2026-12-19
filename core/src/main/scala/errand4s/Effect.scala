@@ -1,7 +1,8 @@
 package errand4s
 
-import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ThreadLocalRandom
 
 import scala.annotation.implicitNotFound
 import scala.concurrent.duration.FiniteDuration
@@ -45,6 +46,9 @@ trait Effect[F[*]]:
   def monotonic: F[FiniteDuration] = delay(FiniteDuration(System.nanoTime(), TimeUnit.NANOSECONDS))
 
   def sleep(duration: FiniteDuration): F[Unit] = delay(TimeUnit.NANOSECONDS.sleep(duration.toNanos))
+
+  def await(signal: CompletableFuture[Unit]): F[Unit] =
+    suspend(if signal.isDone then unit else flatMap(sleep(FiniteDuration(1, TimeUnit.MILLISECONDS)))(_ => await(signal)))
 
   def randomDouble: F[Double] = delay(ThreadLocalRandom.current().nextDouble())
 

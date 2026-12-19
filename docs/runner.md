@@ -94,10 +94,10 @@ an errand with the payload type its handler expects. See [Errands and retries](e
    finished handler is not run again just because the first `finish` write failed. Only a lost token (`Late`)
    stops the retry loop.
 8. When a poll took work or a handler finished, poll again at once; when every slot is busy, wait without a database
-   query until a handler finishes, checked every millisecond. Otherwise sleep `pollEvery` with a random factor in
-   [0.8, 1.0], then poll again; a handler that finishes in the meantime ends the sleep within a millisecond, and so
-   does an enqueue in the same process within 50 ms when no handler is running. The length is a liveness choice, not a
-   correctness one: a poll may run late; the server clock and the indexes decide eligibility.
+   query until a handler finishes. Otherwise sleep `pollEvery` with a random factor in [0.8, 1.0], then poll again. A
+   handler that finishes, or an enqueue in the same process, ends either wait at once: the Runner waits on a signal
+   and not in steps. The length is a liveness choice, not a correctness one: a poll may run late; the server clock and
+   the indexes decide eligibility.
 
 `withHandlerTimeout(d)` races the handler against a sleep of `d`. If the sleep wins, the handler is cancelled and
 `HandlerTimedOut(d)` follows the normal retry policy (a `Handler` failure, counted attempt). The timeout is
