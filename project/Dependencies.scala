@@ -7,7 +7,7 @@ object Dependencies {
     val scala3Next = "3.10.1"
 
     val mongo4s   = "7.1.0"
-    val metrics4s = "2.1.0"
+    val metrics4s = "2.1.1"
     val logging4s = "7.2.0"
 
     val catsEffect3       = "3.7.1"

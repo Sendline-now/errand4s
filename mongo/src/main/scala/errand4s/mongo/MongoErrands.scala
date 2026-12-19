@@ -477,22 +477,31 @@ final class MongoErrands[F[*], S[*]] private (
       val pendingOptions = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER).sort(doc("runAt" -> int(1), "_id" -> int(1)))
       val expiredOptions = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER).sort(doc("leaseUntil" -> int(1), "_id" -> int(1)))
 
-      def loop(remaining: Int, collected: List[Claimed[BsonValue]]): F[List[Claimed[BsonValue]]] =
-        if remaining <= 0 then F.pure(collected.reverse)
-        else
-          val first =
-            if includeExpired then
-              F.flatMap(findByUpdate(None, expiredFilter, claimPipeline, expiredOptions)) {
-                case some @ Some(_) => F.pure(some)
-                case None           => findByUpdate(None, pendingFilter, claimPipeline, pendingOptions)
-              }
-            else findByUpdate(None, pendingFilter, claimPipeline, pendingOptions)
-          F.flatMap(F.attempt(first)) {
-            case Left(error)           => if collected.isEmpty then F.raiseError(error) else F.pure(collected.reverse)
-            case Right(None)           => F.pure(collected.reverse)
-            case Right(Some(document)) => loop(remaining - 1, toClaimed(document) :: collected)
+      val claimOne: F[Option[BsonDocument]] =
+        if includeExpired then
+          F.flatMap(findByUpdate(None, expiredFilter, claimPipeline, expiredOptions)) {
+            case some @ Some(_) => F.pure(some)
+            case None           => findByUpdate(None, pendingFilter, claimPipeline, pendingOptions)
           }
-      loop(upTo, Nil)
+        else findByUpdate(None, pendingFilter, claimPipeline, pendingOptions)
+
+      def settle(results: List[Either[Throwable, Option[BsonDocument]]]): F[List[Claimed[BsonValue]]] =
+        val claimed = results.collect { case Right(Some(document)) => toClaimed(document) }
+        results.collectFirst { case Left(error) => error } match
+          case Some(error) if claimed.isEmpty => F.raiseError(error)
+          case _                              => F.pure(claimed)
+
+      def joinAll(fibers: List[Fiber[F, Either[Throwable, Option[BsonDocument]]]], done: List[Either[Throwable, Option[BsonDocument]]]): F[List[Claimed[BsonValue]]] =
+        fibers match
+          case Nil           => settle(done.reverse)
+          case fiber :: rest => F.flatMap(fiber.join)(result => joinAll(rest, result :: done))
+
+      def startAll(remaining: Int, fibers: List[Fiber[F, Either[Throwable, Option[BsonDocument]]]]): F[List[Claimed[BsonValue]]] =
+        if remaining <= 0 then joinAll(fibers.reverse, Nil)
+        else F.flatMap(F.start(F.attempt(claimOne)))(fiber => startAll(remaining - 1, fiber :: fibers))
+
+      if upTo == 1 then F.flatMap(F.attempt(claimOne))(result => settle(List(result)))
+      else startAll(upTo, Nil)
 
   def extend(claim: Claimed[BsonValue], by: FiniteDuration)(using F: Effect[F]): F[LeaseResult] =
     val filter   = runningFilter(claim)
