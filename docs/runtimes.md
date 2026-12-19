@@ -56,8 +56,11 @@ trait Fiber[F[*], A]:
   def cancel: F[Unit]
 ```
 
-`race` cancels the loser. `monotonic`, `sleep`, `randomDouble`, `suspend`, `attempt`, `guarantee`, `onError`,
-`bracket`/`bracketCase`, `foreach` and `uncancelable` have defaults. The default `uncancelable` protects nothing; a runtime that can mask cancellation should override it, because the Runner claims runs under it. `ExitCase` is `Succeeded`,
+`race` cancels the loser. `monotonic`, `sleep`, `await`, `randomDouble`, `suspend`, `attempt`, `guarantee`, `onError`,
+`bracket`/`bracketCase`, `foreach` and `uncancelable` have defaults. `await(signal)` waits for a
+`CompletableFuture[Unit]`: the Runner waits on one for a free slot, for a local enqueue and for the next poll, and a
+handler that finishes completes it. The default looks at the future every millisecond; the four runtimes here
+override it to be resumed by the future itself. The default `uncancelable` protects nothing; a runtime that can mask cancellation should override it, because the Runner claims runs under it. `ExitCase` is `Succeeded`,
 `Errored(error)` or `Canceled`. A finalizer that fails follows three rules: a failure after
 success is raised, after cancellation it is ignored, and after another error it is attached as suppressed.
 `Fiber.join` returns the value, raises the error or raises `CancellationException` when the fiber was cancelled;
@@ -115,7 +118,7 @@ the database protection. mongo4s provides `mongo4s.rapid.MongoClientResource`.
 ## Writing a runtime of your own
 
 Implement `errand4s.Effect[F]`  and provide it as a `given`. The abstract members are the nine listed under [What `Effect` provides](#what-effect-provides); everything
-else has a working default. Offer `start` with real cancellation if your runtime can; if it cannot, document that
+else has a working default. Override `await` if your runtime can wait for a `CompletableFuture` without polling. Offer `start` with real cancellation if your runtime can; if it cannot, document that
 a handler may finish after its lease was lost — `finish` will then be `Late` and the fencing token still prevents
 a wrong write. For the Mongo store, also provide `RsBridge[F, S]` from mongo4s; `MongoErrands.create` only needs
 `Effect[F]`, `RsBridge[F, S]` and the codec `Codec` instances at call sites. A `ConformanceSuite` run over your

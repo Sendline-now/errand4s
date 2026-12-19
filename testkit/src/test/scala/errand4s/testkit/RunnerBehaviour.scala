@@ -163,6 +163,29 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
       done shouldBe true
     }
 
+    "start a run that is enqueued in its process while it waits, whatever pollEvery says" in {
+      val store  = InMemoryErrands[F, Any](ManualClock())
+      val calls  = AtomicInteger(0)
+      val job    = Errand[String]("woken")
+      val runner = Runner(store)
+        .handle(job)(_ => F.delay(calls.incrementAndGet(): Unit))
+        .pollEvery(1.minute)
+
+      val done = run {
+        for
+          fiber <- F.start(runner.run)
+          _     <- F.sleep(200.millis)
+          _     <- store.enqueueAuto(job("first"))
+          first <- waitFor(F.delay(calls.get == 1))
+          _     <- store.enqueueAuto(job("second"))
+          both  <- waitFor(F.delay(calls.get == 2))
+          _     <- fiber.cancel
+        yield first && both
+      }
+
+      done shouldBe true
+    }
+
     "take over all the runs of a worker that died, without waiting for the next reclaim" in {
       val clock  = ManualClock()
       val store  = InMemoryErrands[F, Any](clock)
