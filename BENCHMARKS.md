@@ -8,15 +8,16 @@ memory of **one operation, so lower is better**. The only exception is runs per 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/charts/drain-dark.svg">
-  <img src="benchmarks/charts/drain-light.svg" width="480" alt="Running 1,000 empty jobs on MongoDB: with 1 slot the plain driver loop takes 2.54 s, errand4s 3.48 s and JobRunr 3.49 s; with 8 slots 0.49 s, 1.76 s and 1.13 s">
+  <img src="benchmarks/charts/drain-light.svg" width="480" alt="Running 1,000 empty jobs on MongoDB: with 1 slot the plain driver loop takes 2.30 s, errand4s 2.81 s and JobRunr 3.30 s; with 8 slots 0.47 s, 0.78 s and 0.95 s">
 </picture>
 
-* **With one slot errand4s runs 1,000 jobs as fast as JobRunr, in 3.5 s.** The plain driver loop takes 2.5 s.
-* **With 8 slots JobRunr is faster: 1.1 s, against 1.8 s for errand4s** and 0.5 s for the plain loop.
-* **A job enqueued in the same process starts after 38 ms with errand4s, and after 1.9 s with JobRunr** (medians),
+* **With one slot errand4s runs 1,000 jobs in 2.8 s, and JobRunr in 3.3 s.** The plain driver loop takes 2.3 s.
+* **With 8 slots errand4s takes 0.78 s, and JobRunr 0.95 s.** The plain loop takes 0.47 s.
+* **A job enqueued in the same process starts after 10 ms with errand4s, and after 2.6 s with JobRunr** (medians),
   which looks for work every 5 seconds at most.
-* **Enqueueing one job costs 1.40 ms**, a quarter more than a bare insert; JobRunr takes 1.26 ms. **100 jobs in one
-  `enqueueAll` take 3.5 ms**, and 3.2 ms with JobRunr.
+* **Enqueueing one job costs 1.6 ms,** as much as with JobRunr within the error, and half a millisecond more than a
+  bare insert. **JobRunr is ahead on a batch and on a repeat:** 100 jobs take 3.3 ms against 4.1 ms in one
+  `enqueueAll`, and a key that is already queued 0.15 ms against 1.4 ms.
 
 On this page:
 
@@ -36,7 +37,7 @@ fields and a list of three tags. The handler does nothing, so what is measured i
 
 * **errand4s** runs on cats-effect with its defaults: the payload is BSON written by a derived `WireCodec`, the Runner
   polls every second when it has nothing to do, and a lease lasts 30 seconds.
-* **[JobRunr](https://www.jobrunr.io) 9.1.0** is the best-known JVM library for background jobs that has a MongoDB
+* **[JobRunr](https://www.jobrunr.io) 9.1.1** is the best-known JVM library for background jobs that has a MongoDB
   store. It is used through its typed `JobRequest` API, with its MongoDB storage provider on the synchronous Java driver
   and its Jackson mapper. The payload is a Java class with the same fields; JobRunr stores it as JSON text inside its
   job document, which is its only format. Its poll interval is set to 5 seconds, the shortest it accepts on MongoDB; the
@@ -64,10 +65,10 @@ Time:
 
 | Operation | Plain driver | **errand4s** | JobRunr |
 | --- | ---: | ---: | ---: |
-| Enqueue one job | 1.11 ms | 1.40 ms | 1.26 ms |
-| Enqueue 100 jobs | 2.05 ms | 3.53 ms | 3.18 ms |
-| Enqueue a key that is already queued | 0.15 ms | 1.55 ms | 0.16 ms |
-| Enqueue with one insert in a transaction | 1.28 ms | 2.03 ms | — |
+| Enqueue one job | 1.09 ms | 1.57 ms | 1.74 ms |
+| Enqueue 100 jobs | 2.11 ms | 4.08 ms | 3.26 ms |
+| Enqueue a key that is already queued | 0.15 ms | 1.40 ms | 0.15 ms |
+| Enqueue with one insert in a transaction | 1.38 ms | 2.61 ms | — |
 
 <!-- /report -->
 
@@ -77,19 +78,20 @@ Memory allocated in the JVM:
 
 | Operation | Plain driver | **errand4s** | JobRunr |
 | --- | ---: | ---: | ---: |
-| Enqueue one job | 20.3 KB | 74.2 KB | 30.0 KB |
-| Enqueue 100 jobs | 0.39 MB | 2.25 MB | 1.30 MB |
-| Enqueue a key that is already queued | 27.1 KB | 76.7 KB | 48.5 KB |
-| Enqueue with one insert in a transaction | 52.6 KB | 126 KB | — |
+| Enqueue one job | 20.6 KB | 74.3 KB | 30.5 KB |
+| Enqueue 100 jobs | 0.38 MB | 2.24 MB | 1.30 MB |
+| Enqueue a key that is already queued | 26.9 KB | 76.5 KB | 48.7 KB |
+| Enqueue with one insert in a transaction | 52.0 KB | 128 KB | — |
 
 <!-- /report -->
 
-One job costs errand4s 0.3 ms more than a bare insert and 0.15 ms more than JobRunr. Its enqueue is one upsert that
-also decides whether the job is new, which the server takes 0.3 ms longer to do than an insert. A key that is already
-queued costs as much as a new job, because errand4s counts the repeat on the waiting job, and that is a write; the
-plain loop and JobRunr write nothing then and answer in 0.15 and 0.16 ms. A hundred jobs take 3.5 ms with
-`enqueueAll`, 10% more than JobRunr and 1.5 ms more than a bare `insertMany`: one more round trip for the server's time,
-and documents with more fields.
+One job costs errand4s 0.5 ms more than a bare insert. JobRunr's 1.74 ms has an error of a quarter in this run, so
+read the two as equal. An errand4s enqueue is one upsert that also decides whether the job is new, which the server
+takes longer to do than an insert. A key that is already queued costs as much as a new job, because errand4s counts
+the repeat on the waiting job, and that is a write; the plain loop and JobRunr write nothing then and answer in
+0.15 ms. A hundred jobs take 4.1 ms with `enqueueAll`, a quarter more than JobRunr and 2 ms more than a bare
+`insertMany`: one more round trip for the server's time, and documents with more fields. A transaction with one insert
+and one enqueue takes 2.6 ms, 1.2 ms more than the same transaction with two plain inserts.
 
 ### Running jobs
 
@@ -102,17 +104,17 @@ first poll are left out. [The next table](#from-an-enqueue-to-the-handler) measu
 
 | Queue | 1 slot | Runs per second | 8 slots | Runs per second |
 | --- | ---: | ---: | ---: | ---: |
-| Plain driver | 2.54 s | 393 | 0.49 s | 2,037 |
-| **errand4s** | 3.48 s | 287 | 1.76 s | 567 |
-| JobRunr | 3.49 s | 286 | 1.13 s | 882 |
+| Plain driver | 2.30 s | 434 | 474 ms | 2,108 |
+| **errand4s** | 2.81 s | 356 | 782 ms | 1,279 |
+| JobRunr | 3.30 s | 303 | 948 ms | 1,055 |
 
 <!-- /report -->
 
-With one slot errand4s and JobRunr both run 287 jobs a second, and the plain loop 393. errand4s sends the same two
-requests for every job as the plain loop, a claim and an outcome; the rest of the difference is that both of them do
-more, and that the Runner notices a free slot up to a millisecond late. With 8 slots the plain loop is 3.6 times as
-fast as errand4s and JobRunr 1.6 times. A Runner claims its jobs one after another from one loop, so its claims queue
-behind each other, where the plain loop has eight threads that each claim on their own.
+With one slot errand4s runs 356 jobs a second, JobRunr 303 and the plain loop 434. errand4s sends the same two
+requests for every job as the plain loop, a claim and an outcome, and each of them does more on the server: they use
+the server's clock, count attempts and guard the lease. That is the half millisecond a job between the two. With 8
+slots the plain loop is 1.6 times as fast as errand4s, and errand4s 1.2 times as fast as JobRunr. A Runner claims a
+job for every free slot at the same time, and a handler that finishes wakes it at once.
 
 ### From an enqueue to the handler
 
@@ -120,8 +122,8 @@ A worker with one slot waits with nothing to do. The benchmark waits a random ti
 the enqueue does not always arrive at the same moment of the worker's cycle, then enqueues one job and stops the clock
 when the handler starts. Each line is 90 such jobs.
 
-* **Enqueued in the same process.** `enqueueAuto` wakes the Runners that use the same store value in this process.
-  A Runner with nothing running sleeps in steps of 50 ms and checks for a wake-up after each step.
+* **Enqueued in the same process.** `enqueueAuto` wakes the Runners that use the same store value in this process, and
+  a Runner that waits is woken at once.
 * **Enqueued by another process.** Another store value, which is what a job from another service, or from another copy
   of this one, looks like. The Runner finds it at its next poll, after `pollEvery`, one second by default.
 * **JobRunr** finds the job at its next poll, every 5 seconds here.
@@ -132,24 +134,25 @@ The plain loop has no number here: its wait is whatever interval its author chos
 
 | Queue | Mean | Median | 90th percentile | Slowest |
 | --- | ---: | ---: | ---: | ---: |
-| **errand4s**, enqueued in the same process | 36.5 ms | 38.2 ms | 58.8 ms | 74.0 ms |
-| **errand4s**, enqueued by another process | 0.48 s | 0.47 s | 0.84 s | 1.01 s |
-| JobRunr | 2.12 s | 1.88 s | 4.22 s | 4.94 s |
+| **errand4s**, enqueued in the same process | 10.5 ms | 10.1 ms | 12.2 ms | 22.0 ms |
+| **errand4s**, enqueued by another process | 497 ms | 495 ms | 866 ms | 981 ms |
+| JobRunr | 2.37 s | 2.57 s | 4.29 s | 4.99 s |
 
 <!-- /report -->
 
-In the same process the median wait is 38 ms and the slowest 74 ms: up to one 50 ms step, then the claim. From another
-process it is 0.47 s, half of `pollEvery`, and never more than about one second. JobRunr's median is 1.9 s and its
-slowest 4.9 s, which is its 5-second poll.
+In the same process the median wait is 10 ms and the slowest 22 ms: the enqueue itself, the wake-up, and a poll that
+ends with the claim. From another process it is 0.5 s, half of `pollEvery`, and never more than about one second.
+JobRunr's median is 2.6 s and its slowest 5.0 s, which is its 5-second poll.
 
 ### What to take from it
 
-* **errand4s is ahead of JobRunr on the wait before a job starts,** by a second or more. A Runner polls every second
-  by default and is woken by an enqueue in the same process, where JobRunr polls MongoDB every 5 seconds at the
-  shortest. It is even with JobRunr on one slot.
-* **It is behind on 8 slots,** because one Runner claims one job at a time, and a little behind on enqueueing: 0.15 ms
-  for one job and 0.3 ms for a hundred.
-* **Most of the time is the database.** The plain loop, which does almost nothing else, takes 2.5 ms a job with one
+* **errand4s is ahead of JobRunr on the wait before a job starts,** by seconds. A Runner polls every second by default
+  and is woken by an enqueue in the same process, where JobRunr polls MongoDB every 5 seconds at the shortest.
+* **It runs more jobs a second than JobRunr,** 17% more with one slot and 21% more with 8, and fewer than a loop on the
+  plain driver that does none of the bookkeeping: 18% fewer with one slot and 39% fewer with 8.
+* **JobRunr is ahead where nothing or little has to be written:** a key that is already queued, 0.15 ms against 1.4 ms,
+  and a batch of a hundred, 3.3 ms against 4.1 ms.
+* **Most of the time is the database.** The plain loop, which does almost nothing else, takes 2.3 ms a job with one
   slot, and every write here waits for the `majority` write concern.
 * **A network adds the same round trip to every request.** Here the server is on the same machine. errand4s sends as
   many requests per job as the plain loop, so the gap between them should not grow. A hundred single enqueues would
@@ -178,14 +181,14 @@ Runner that also handles a second errand with nothing to do. errand4s on cats-ef
 
 | Runner | 1 slot | Runs per second | 8 slots | Runs per second |
 | --- | ---: | ---: | ---: | ---: |
-| One errand | 3.98 s | 251 | 1.98 s | 506 |
-| Beside an idle errand | 4.85 s | 206 | 2.32 s | 431 |
+| One errand | 3.41 s | 293 | 0.91 s | 1,094 |
+| Beside an idle errand | 3.51 s | 285 | 1.15 s | 872 |
 
 <!-- /report -->
 
-Beside an idle errand the busy one runs about a fifth slower: 4.85 s instead of 3.98 s with 1 slot, and 2.32 s
-instead of 1.98 s with 8. These are 5 samples from one JVM, which vary by up to a third, so read it as a fifth or a
-little less. The first tip below avoids it.
+With 1 slot there is no difference to speak of: 3.51 s beside an idle errand and 3.41 s alone, well inside the error.
+With 8 slots the busy errand takes 1.15 s instead of 0.91 s, about a quarter longer. These are 5 samples from one JVM,
+which vary by a fifth, so read the quarter as rough. The first tip below avoids it.
 
 ## The in-memory store
 
@@ -196,16 +199,16 @@ numbers show how much of the time above is the database and how much is errand4s
 
 | Operation | MongoDB: time | MongoDB: memory | In memory: time | In memory: memory |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 1.40 ms | 74.2 KB | 28.4 µs | 9.42 KB |
-| Enqueue 100 jobs | 3.53 ms | 2.25 MB | 197 µs | 838 KB |
-| Enqueue a key that is already queued | 1.55 ms | 76.7 KB | 25.2 µs | 1.14 KB |
-| Run 1,000 jobs, 1 slot | 3.48 s | — | 155 ms | — |
-| Run 1,000 jobs, 8 slots | 1.76 s | — | 53.7 ms | — |
+| Enqueue one job | 1.57 ms | 74.3 KB | 30.2 µs | 9.39 KB |
+| Enqueue 100 jobs | 4.08 ms | 2.24 MB | 205 µs | 861 KB |
+| Enqueue a key that is already queued | 1.40 ms | 76.5 KB | 25.3 µs | 1.15 KB |
+| Run 1,000 jobs, 1 slot | 2.81 s | — | 141 ms | — |
+| Run 1,000 jobs, 8 slots | 782 ms | — | 48.6 ms | — |
 
 <!-- /report -->
 
-With the in-memory store an enqueue takes 28 µs instead of 1.40 ms, and 1,000 jobs on one slot 0.16 s instead of
-3.5 s. So about 98% of an enqueue and 96% of a run is the database.
+With the in-memory store an enqueue takes 30 µs instead of 1.57 ms, and 1,000 jobs on one slot 0.14 s instead of
+2.8 s. So about 98% of an enqueue and 95% of a run is the database.
 
 The in-memory store is meant for tests. It finds a key or the next job by going through every run it holds, so it
 slows down as runs pile up, and it is not measured in a transaction.
@@ -219,9 +222,9 @@ no server in this part. The letter is the one above: twelve fields, a recipient 
 
 | Codec | Write: time | Write: memory | Read: time | Read: memory |
 | --- | ---: | ---: | ---: | ---: |
-| Hand-written code | 165 ns | 1.56 KB | 78.8 ns | 368 B |
-| **WireCodec** | 337 ns | 2.16 KB | 398 ns | 1.47 KB |
-| medeia | 544 ns | 4.90 KB | 218 ns | 1.89 KB |
+| Hand-written code | 167 ns | 1.56 KB | 76.9 ns | 368 B |
+| **WireCodec** | 347 ns | 2.16 KB | 420 ns | 1.48 KB |
+| medeia | 552 ns | 4.89 KB | 222 ns | 1.91 KB |
 
 <!-- /report -->
 
@@ -231,8 +234,7 @@ no server in this part. The letter is the one above: twelve fields, a recipient 
 
 `WireCodec` writes the letter in two thirds of medeia's time, and reads it in nearly twice medeia's time. The payload
 is read from the run's document, which the driver has already parsed into a tree, and medeia works on that tree;
-`WireCodec` is made for bytes and reads the tree through an adapter. Either way it is under half a microsecond, against 1.3 ms for an
-enqueue.
+`WireCodec` is made for bytes and reads the tree through an adapter. Either way it is about half a microsecond, against 1.6 ms for an enqueue.
 
 ## Choosing a runtime
 
@@ -245,10 +247,10 @@ Time:
 
 | Operation | cats-effect | ZIO | rapid | Kyo |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 1.40 ms | 1.36 ms | 1.32 ms | 1.53 ms |
-| Enqueue 100 jobs | 3.53 ms | 3.61 ms | 4.06 ms | 4.15 ms |
-| Enqueue a key that is already queued | 1.55 ms | 1.58 ms | 1.51 ms | 2.33 ms |
-| Enqueue with one insert in a transaction | 2.03 ms | 2.07 ms | 2.04 ms | 2.18 ms |
+| Enqueue one job | 1.57 ms | 1.58 ms | 1.63 ms | 2.20 ms |
+| Enqueue 100 jobs | 4.08 ms | 4.31 ms | 4.71 ms | 4.11 ms |
+| Enqueue a key that is already queued | 1.40 ms | 1.38 ms | 1.36 ms | 1.74 ms |
+| Enqueue with one insert in a transaction | 2.61 ms | 2.51 ms | 2.20 ms | 2.52 ms |
 
 <!-- /report -->
 
@@ -258,10 +260,10 @@ Running 1,000 jobs:
 
 | Runtime | 1 slot | Runs per second | 8 slots | Runs per second |
 | --- | ---: | ---: | ---: | ---: |
-| cats-effect | 3.48 s | 287 | 1.76 s | 567 |
-| ZIO | 3.50 s | 285 | 2.00 s | 499 |
-| rapid | 3.94 s | 254 | 1.93 s | 517 |
-| Kyo | 4.28 s | 234 | 2.01 s | 498 |
+| cats-effect | 2.81 s | 356 | 782 ms | 1,279 |
+| ZIO | 2.80 s | 357 | 835 ms | 1,197 |
+| rapid | 2.85 s | 351 | 804 ms | 1,243 |
+| Kyo | 3.36 s | 298 | 890 ms | 1,124 |
 
 <!-- /report -->
 
@@ -271,17 +273,17 @@ Memory allocated in the JVM:
 
 | Operation | cats-effect | ZIO | rapid | Kyo |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 74.2 KB | 74.4 KB | 73.8 KB | 76.5 KB |
-| Enqueue 100 jobs | 2.25 MB | 2.25 MB | 2.25 MB | 2.25 MB |
-| Enqueue a key that is already queued | 76.7 KB | 76.9 KB | 76.3 KB | 78.7 KB |
-| Enqueue with one insert in a transaction | 126 KB | 129 KB | 129 KB | 145 KB |
+| Enqueue one job | 74.3 KB | 74.8 KB | 74.1 KB | 77.2 KB |
+| Enqueue 100 jobs | 2.24 MB | 2.24 MB | 2.22 MB | 2.24 MB |
+| Enqueue a key that is already queued | 76.5 KB | 76.5 KB | 76.1 KB | 79.0 KB |
+| Enqueue with one insert in a transaction | 128 KB | 130 KB | 129 KB | 146 KB |
 
 <!-- /report -->
 
-* Enqueueing one job costs 1.32 to 1.40 ms on cats-effect, ZIO and rapid, and 1.53 ms on Kyo; a hundred jobs 3.5 to
-  4.2 ms, with errors of up to a third on rapid and Kyo. In a transaction all four are within 7%.
-* cats-effect and ZIO run 1,000 jobs on one slot in 3.5 s, rapid in 3.9 s and Kyo in 4.3 s; on 8 slots cats-effect is
-  the fastest, at 1.76 s, and the other three take 1.9 to 2.0 s.
+* Enqueueing one job costs 1.6 ms on cats-effect, ZIO and rapid, and 2.2 ms on Kyo. A hundred jobs take 4.1 to 4.7 ms,
+  with errors of up to a half on ZIO and rapid, so read them as equal.
+* cats-effect, ZIO and rapid run 1,000 jobs on one slot in 2.8 s, and Kyo in 3.4 s. On 8 slots the four take 0.78 to
+  0.89 s.
 * If your application already uses a runtime, stay with it: these differences are smaller than the gaps between the
   queues above.
 
@@ -302,10 +304,7 @@ Memory allocated in the JVM:
 
 ## How it was measured
 
-Measured with [JMH](https://github.com/openjdk/jmh) on December 18, 2026, on errand4s 0.2.1, except the enqueueing
-without a transaction, which was measured again on December 19 on errand4s 0.3.0, the release that added
-`enqueueAll`. The two runs are a day apart on the same machine, and the plain driver's single insert took 1.02 ms in
-the first and 1.11 ms in the second, so compare numbers from different tables with that in mind. The code is in
+Measured with [JMH](https://github.com/openjdk/jmh) on December 19, 2026, on errand4s 0.4.0, in one run. The code is in
 [benchmarks](benchmarks/src/main/scala/errand4s/benchmarks) for the codecs and the letter, and in
 [benchmarks/client](benchmarks/client/src/main/scala/errand4s/benchmarks) for everything that talks to MongoDB:
 `EnqueueBenchmark` and `TransactionBenchmark` for enqueueing, `DrainBenchmark` for running jobs, `PickupBenchmark` for
@@ -325,18 +324,18 @@ codecs.
 * The memory is what the client side allocates in the JVM. It leaves out the server.
 * MongoDB and the JVM run in two containers that share a loopback interface, on separate CPU sets.
 
-For enqueueing, JMH's 99.9% error is 6% of the score in the median, and up to a third for rapid and Kyo on a key that
-is already queued and on a hundred jobs, which is why those numbers are out of line. The single-shot samples vary more: 6% in the median for running
-1,000 jobs, about a fifth for the wait before the handler, and up to a third for two errands in one Runner. Read
-smaller differences as none.
+For enqueueing, JMH's 99.9% error is 13% of the score in the median in this run, a quarter for JobRunr's single
+enqueue, and up to a half for a hundred jobs on ZIO and rapid. In a transaction it is 4% in the median. The
+single-shot samples: 6% in the median for running 1,000 jobs, and about a fifth for the wait before the handler and for
+two errands in one Runner. Read smaller differences as none.
 
 | | |
 | --- | --- |
 | Machine | Intel Core i7-13700KF, Ubuntu 24.04 in WSL 2 with 31 GB of memory |
 | MongoDB | 8.2.12, a one-node replica set, 2 GB cache |
 | JVM | Temurin 25.0.5.1, G1, a 1 GB heap |
-| Libraries | mongo4s 7.1.0, Java driver 5.17.0, JobRunr 9.1.0, Jackson 2.23.1, medeia 1.0.10 |
-| Runtimes | cats-effect 3.7.1, ZIO 2.1.27, rapid 2.10.0, Kyo 1.0.0-RC7 |
+| Libraries | mongo4s 7.1.0, Java driver 5.17.0, JobRunr 9.1.1, Jackson 2.23.1, medeia 1.0.10 |
+| Runtimes | cats-effect 3.7.1, ZIO 2.1.28, rapid 2.10.0, Kyo 1.0.0-RC7 |
 
 ### Reproducing the run
 
