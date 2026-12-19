@@ -1,7 +1,7 @@
 import Dependencies.Versions
 import com.typesafe.tools.mima.plugin.MimaKeys.mimaPreviousArtifacts
 
-lazy val binaryCompatibleWith = Set("0.2.0", "0.2.1")
+lazy val binaryCompatibleWith = Set("0.2.0", "0.2.1", "0.3.0")
 
 lazy val requiredJdk = 25
 
@@ -44,7 +44,7 @@ lazy val commonSettings = olderJdkSettings ++ Seq(
   organizationHomepage   := Some(uri("https://oss.sendline.now/")),
   homepage               := Some(uri("https://oss.sendline.now/errand4s/")),
   description            := "Durable jobs and a transactional outbox for Scala 3 on MongoDB",
-  version                := "0.3.0",
+  version                := "0.4.0",
   versionScheme          := Some("semver-spec"),
   scalaVersion           := Versions.scala3,
   parallelExecution      := true,

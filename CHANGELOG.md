@@ -5,6 +5,33 @@
 Notable changes per release. Binary compatibility rules and upgrade notes are in
 [COMPATIBILITY.md](COMPATIBILITY.md); what is left out is in [ROADMAP.md](ROADMAP.md).
 
+## 0.4.0
+
+Binary compatible with 0.2.x and 0.3.0, which MiMa checks. The stored documents and the indexes are the same.
+
+### Changed
+
+- A `take` for several free slots claims them at the same time. The MongoDB store used to send its claims one after
+  another, so a Runner with 8 slots waited for 8 round trips before the last handler started. Each claim is still one
+  atomic `findOneAndUpdate`, so no two of them get the same run.
+- A waiting Runner is woken by a signal. It used to sleep in steps of a millisecond while its slots were busy and of
+  50 ms while it had nothing to do, and look at a flag after each step. A handler that finishes, or an enqueue in the
+  same process, now ends the wait at once.
+
+  With both changes a Runner with 8 slots runs 1,000 empty jobs on a MongoDB replica set in 1.14 s, where JobRunr takes
+  1.21 s and a plain driver loop 0.86 s on the same machine in the same run; before, errand4s took 1.6 times as long
+  as JobRunr. A job enqueued in the same process starts after 11 ms on average, and it was 37 ms.
+
+### Added
+
+- `Effect.await(signal: CompletableFuture[Unit])`, which the Runner waits on. It has a default that looks at the
+  future every millisecond, so an `Effect` of your own keeps working unchanged; the four runtime modules override it
+  to be resumed by the future itself.
+
+### Dependencies
+
+- metrics4s 2.1.1 and ZIO 2.1.28. The build uses sbt 2.1.3.
+
 ## 0.3.0
 
 Binary compatible with 0.2.x, which MiMa checks: this release only adds to the API. The stored documents and the

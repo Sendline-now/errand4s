@@ -13,7 +13,7 @@ object Dependencies {
     val catsEffect3       = "3.7.1"
     val catsEffectTesting = "1.8.0"
 
-    val zio = "2.1.27"
+    val zio = "2.1.28"
 
     val kyo = "1.0.0-RC7"
 
@@ -22,7 +22,7 @@ object Dependencies {
     val testcontainers = "2.0.5"
 
     val mongoDriver = "5.17.0"
-    val jobrunr     = "9.1.0"
+    val jobrunr     = "9.1.1"
     val jackson     = "2.23.1"
     val medeia      = "1.0.10"
 
