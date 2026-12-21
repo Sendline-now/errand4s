@@ -54,9 +54,19 @@ jobs:
         run: sbt mimaReportBinaryIssues
 
   oldest-jvm:
-    name: Test on the oldest supported JVMs
+    name: Tests on Java ${{ matrix.java }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - java: "17"
+            probe: core
+            modules: "core testkit cats zio rapid mongo metrics4sIntegration grafana logging4sIntegration"
+          - java: "21"
+            probe: rapid
+            modules: "rapid"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,8 +76,7 @@ jobs:
         with:
           distribution: temurin
           java-version: |
-            17
-            21
+            ${{ matrix.java }}
             25
 
       - name: Set up sbt
@@ -83,16 +92,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-sbt-
 
-      - name: Everything but Kyo on Java 17
+      # An sbt server keeps the environment it started with, so each JVM has a job and a server of its own.
+      - name: Point the tests at Java ${{ matrix.java }}
         shell: bash
         run: |
-          modules="core testkit cats zio rapid mongo metrics4sIntegration grafana logging4sIntegration"
-          commands=$(printf '%s/testOnly *; ' $modules)
-          ERRAND4S_TEST_JAVA_HOME="$JAVA_HOME_17_X64" sbt "${commands%; }"
+          home="$JAVA_HOME_${{ matrix.java }}_X64"
+          echo "ERRAND4S_TEST_JAVA_HOME=$home" >> "$GITHUB_ENV"
+          shown=$(ERRAND4S_TEST_JAVA_HOME="$home" sbt "show ${{ matrix.probe }} / Test / javaHome")
+          echo "$shown"
+          grep -F "$home" <<< "$shown"
 
-      - name: rapid on Java 21
+      - name: Tests
         shell: bash
-        run: ERRAND4S_TEST_JAVA_HOME="$JAVA_HOME_21_X64" sbt "rapid/testOnly *"
+        env:
+          MODULES: ${{ matrix.modules }}
+        run: |
+          commands=$(printf '%s/testOnly *; ' $MODULES)
+          sbt "${commands%; }"
 
   forward-compat:
     name: Next Scala release (-source:future)

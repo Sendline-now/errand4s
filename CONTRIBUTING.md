@@ -19,6 +19,9 @@ sbt 2 takes several tasks as one string with `;`, and replays the results of tes
 | `ERRAND4S_MONGO_IMAGE` | the image for the integration tests, `mongo:8.2` by default |
 | `ERRAND4S_MONGO_URL` | the server that `SendLetterExample` connects to |
 
+The build reads `ERRAND4S_TEST_JAVA_HOME` when it loads. An sbt server that is already running keeps the value it
+started with, so run `sbt shutdown` before you change it.
+
 ## Layout
 
 | Path | What lives there |
