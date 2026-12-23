@@ -83,7 +83,7 @@ def millis(values):
 
 
 def sizes(values):
-    return scaled(values, [(1 << 20, "MB"), (1 << 10, "KB"), (1, "B")])
+    return scaled(values, [(1e6, "MB"), (1e3, "KB"), (1, "B")])
 
 
 def rate(value):
