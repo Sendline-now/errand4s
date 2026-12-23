@@ -78,10 +78,10 @@ Memory allocated in the JVM:
 
 | Operation | Plain driver | **errand4s** | JobRunr |
 | --- | ---: | ---: | ---: |
-| Enqueue one job | 20.6 KB | 74.3 KB | 30.5 KB |
-| Enqueue 100 jobs | 0.38 MB | 2.24 MB | 1.30 MB |
-| Enqueue a key that is already queued | 26.9 KB | 76.5 KB | 48.7 KB |
-| Enqueue with one insert in a transaction | 52.0 KB | 128 KB | — |
+| Enqueue one job | 21.1 KB | 76.1 KB | 31.3 KB |
+| Enqueue 100 jobs | 0.40 MB | 2.35 MB | 1.36 MB |
+| Enqueue a key that is already queued | 27.6 KB | 78.3 KB | 49.8 KB |
+| Enqueue with one insert in a transaction | 53.3 KB | 131 KB | — |
 
 <!-- /report -->
 
@@ -199,9 +199,9 @@ numbers show how much of the time above is the database and how much is errand4s
 
 | Operation | MongoDB: time | MongoDB: memory | In memory: time | In memory: memory |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 1.57 ms | 74.3 KB | 30.2 µs | 9.39 KB |
-| Enqueue 100 jobs | 4.08 ms | 2.24 MB | 205 µs | 861 KB |
-| Enqueue a key that is already queued | 1.40 ms | 76.5 KB | 25.3 µs | 1.15 KB |
+| Enqueue one job | 1.57 ms | 76.1 KB | 30.2 µs | 9.62 KB |
+| Enqueue 100 jobs | 4.08 ms | 2.35 MB | 205 µs | 881 KB |
+| Enqueue a key that is already queued | 1.40 ms | 78.3 KB | 25.3 µs | 1.17 KB |
 | Run 1,000 jobs, 1 slot | 2.81 s | — | 141 ms | — |
 | Run 1,000 jobs, 8 slots | 782 ms | — | 48.6 ms | — |
 
@@ -222,9 +222,9 @@ no server in this part. The letter is the one above: twelve fields, a recipient 
 
 | Codec | Write: time | Write: memory | Read: time | Read: memory |
 | --- | ---: | ---: | ---: | ---: |
-| Hand-written code | 167 ns | 1.56 KB | 76.9 ns | 368 B |
-| **WireCodec** | 347 ns | 2.16 KB | 420 ns | 1.48 KB |
-| medeia | 552 ns | 4.89 KB | 222 ns | 1.91 KB |
+| Hand-written code | 167 ns | 1.60 KB | 76.9 ns | 368 B |
+| **WireCodec** | 347 ns | 2.21 KB | 420 ns | 1.52 KB |
+| medeia | 552 ns | 5.01 KB | 222 ns | 1.96 KB |
 
 <!-- /report -->
 
@@ -273,10 +273,10 @@ Memory allocated in the JVM:
 
 | Operation | cats-effect | ZIO | rapid | Kyo |
 | --- | ---: | ---: | ---: | ---: |
-| Enqueue one job | 74.3 KB | 74.8 KB | 74.1 KB | 77.2 KB |
-| Enqueue 100 jobs | 2.24 MB | 2.24 MB | 2.22 MB | 2.24 MB |
-| Enqueue a key that is already queued | 76.5 KB | 76.5 KB | 76.1 KB | 79.0 KB |
-| Enqueue with one insert in a transaction | 128 KB | 130 KB | 129 KB | 146 KB |
+| Enqueue one job | 76.1 KB | 76.5 KB | 75.9 KB | 79.0 KB |
+| Enqueue 100 jobs | 2.35 MB | 2.35 MB | 2.33 MB | 2.35 MB |
+| Enqueue a key that is already queued | 78.3 KB | 78.4 KB | 77.9 KB | 80.9 KB |
+| Enqueue with one insert in a transaction | 131 KB | 133 KB | 132 KB | 149 KB |
 
 <!-- /report -->
 
@@ -322,6 +322,7 @@ codecs.
 * Before measuring, each benchmark checks every queue: that it holds the jobs it was given, that a repeated key adds
   nothing, that a transaction writes both documents, and that the handler receives the letters that were sent.
 * The memory is what the client side allocates in the JVM. It leaves out the server.
+  Memory is in decimal units: 1 KB is 1,000 bytes.
 * MongoDB and the JVM run in two containers that share a loopback interface, on separate CPU sets.
 
 For enqueueing, JMH's 99.9% error is 13% of the score in the median in this run, a quarter for JobRunr's single
