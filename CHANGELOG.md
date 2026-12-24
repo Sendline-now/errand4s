@@ -5,6 +5,18 @@
 Notable changes per release. Binary compatibility rules and upgrade notes are in
 [COMPATIBILITY.md](COMPATIBILITY.md); what is left out is in [ROADMAP.md](ROADMAP.md).
 
+## Unreleased
+
+### Fixed
+
+- `errand4s-kyo`: `Fiber.cancel` returns when the fiber is canceled before it has begun. It used to wait forever for a
+  finalizer that such a fiber never registers, so a job canceled at the moment its handler started could leave a
+  waiting fiber behind.
+
+### Dependencies
+
+- mongo4s 7.2.1, logging4s 7.2.1 and metrics4s 2.1.2.
+
 ## 0.4.0
 
 Binary compatible with 0.2.x and 0.3.0, which MiMa checks. The stored documents and the indexes are the same.

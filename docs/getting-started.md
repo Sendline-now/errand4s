@@ -13,7 +13,7 @@ Pick one runtime module, the Mongo store, and the mongo4s client for the same ru
 libraryDependencies ++= Seq(
   "now.sendline" %% "errand4s-cats"    % "0.4.0",
   "now.sendline" %% "errand4s-mongo4s" % "0.4.0",
-  "now.sendline" %% "mongo4s-cats"     % "7.1.0",
+  "now.sendline" %% "mongo4s-cats"     % "7.2.1",
   "now.sendline" %% "errand4s-testkit" % "0.4.0" % Test, // optional: the in-memory store
 )
 ```
