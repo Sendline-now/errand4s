@@ -40,7 +40,7 @@ removes the payload from a `done` document; the id, state and timestamps remain 
 * MongoDB **6.0 or newer**. The partial unique index uses `$in` in its filter; MongoDB added that in 6.0. The
   aggregation-pipeline updates and `$$NOW` need 4.2+, so 6.0 is the binding floor. `MongoErrands.create` checks
   `maxWireVersion >= 17` and raises `UnsupportedMongoVersion` otherwise. The integration tests run on 6.0 and 8.2.
-* mongo4s 7.1.0 and the official reactive-streams driver (brought by mongo4s).
+* mongo4s 7.2.1 and the official reactive-streams driver (brought by mongo4s).
 * A replica set or sharded cluster for `client.withTransaction`; everything else also works on a standalone
   server. See [Transactions](transactions.md#standalone-mongodb).
 
