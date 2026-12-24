@@ -11,6 +11,9 @@ final class ConformanceSuite[F[*], Tx, A](
     val codec: Codec[A, errands.Encoded],
     val lease: FiniteDuration = 100.millis,
     val keyScope: KeyScope = KeyScope.Pending,
+    val retention: FiniteDuration = 7.days,
+    val deadRetention: Option[FiniteDuration] = None,
+    val dropPayloadOnFinish: Boolean = false,
 )(using F: Effect[F], tx: TxContext[Tx]):
 
   def run: F[List[String]] =
@@ -47,6 +50,16 @@ final class ConformanceSuite[F[*], Tx, A](
       "schedules lists the stored definitions"                                  -> listSchedules(prefix),
       "statsByKind reports per-kind queues"                                     -> statsByKind(prefix),
       "retryAllDead requeues every dead run of a kind"                          -> retryAllDead(prefix),
+      "a caller-chosen id is queued once and then reports the state of its run" -> callerId(prefix),
+      "a caller-chosen id yields to the pending run that holds its key"         -> callerIdKeyHolder(prefix),
+      "enqueueAll queues new runs and reports queued ones, in order"            -> enqueueAll(prefix),
+      "a run expires after the store retention unless its errand sets one"      -> runRetention(prefix),
+      "a dead run expires only when deadRetention is set"                       -> deadExpiry(prefix),
+      "a finished run keeps its payload unless dropPayloadOnFinish is set"      -> finishedPayload(prefix),
+      "a schedule occurrence expires after the retention of its errand"         -> scheduleRetention(prefix),
+      "a strict errand and a pending-only errand share one store"               -> mixedKeyScopes(prefix),
+      "statsByKind counts each kind and leaves out kinds with nothing to count" -> statsByKindDetail(prefix),
+      "runDue handles the due runs and returns how many it claimed"             -> runDue(prefix),
     )
     def loop(remaining: List[(String, F[Unit])], failures: List[String]): F[List[String]] =
       remaining match
@@ -67,8 +80,8 @@ final class ConformanceSuite[F[*], Tx, A](
   private def errand(name: String, attempts: Int = 3): Errand[A] =
     Errand[A](name).retry(Backoff.fixed(0.millis), attempts = attempts)
 
-  private def enqueue(errand: Errand[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = ""): F[Enqueued] =
-    errands.enqueue(errand(payload), after, key)(using F, codec, tx)
+  private def enqueue(errand: Errand[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "", id: Option[RunId] = None): F[Enqueued] =
+    errands.enqueue(errand(payload), after, key, id)(using F, codec, tx)
 
   private def take(
       name: String,
@@ -173,7 +186,8 @@ final class ConformanceSuite[F[*], Tx, A](
       second <- enqueue(errand(name), key = "same")
       _       = keyScope match
                   case KeyScope.Pending           => ensure(second != Enqueued.AlreadyQueued(first.id), "a running pending-only key blocked a fresh run")
-                  case KeyScope.PendingAndRunning => ensure(second == Enqueued.AlreadyQueued(first.id), "a strict-scope running key did not block a fresh run")
+                  case KeyScope.PendingAndRunning =>
+                    ensure(second == Enqueued.AlreadyQueued(first.id, RunState.Running), "a strict-scope running key did not block a fresh run")
       _      <- errands.finish(claim)
     yield ()
 
@@ -506,4 +520,184 @@ final class ConformanceSuite[F[*], Tx, A](
       _        = ensure(count == 2, s"retryAllDead returned $count")
       pending <- errands.pending(Set(name), 10)
       _        = ensure(pending.map(_.id).toSet == Set(first.id, second.id), "retryAllDead did not requeue both runs")
+    yield ()
+
+  private def callerId(prefix: String): F[Unit] =
+    val name = s"$prefix-caller-id"
+    val id   = RunId(s"$prefix-caller-id-run")
+    for
+      first     <- enqueue(errand(name), id = Some(id))
+      _          = ensure(first == Enqueued.Queued(id), s"the first enqueue by id returned $first")
+      pending   <- enqueue(errand(name), id = Some(id))
+      _          = ensure(pending == Enqueued.AlreadyQueued(id, RunState.Pending), s"a second enqueue of a pending id returned $pending")
+      claim     <- takeOne(name)
+      running   <- enqueue(errand(name), id = Some(id))
+      _          = ensure(running == Enqueued.AlreadyQueued(id, RunState.Running), s"an enqueue of a running id returned $running")
+      held      <- errands.extend(claim, lease)
+      _          = ensure(held != LeaseResult.Late, "an enqueue of a running id took the lease from its owner")
+      _         <- errands.finish(claim)
+      done      <- enqueue(errand(name), key = "after-done", id = Some(id))
+      _          = ensure(done == Enqueued.AlreadyQueued(id, RunState.Done), s"an enqueue of a finished id with a key returned $done")
+      again     <- take(name)
+      _          = ensure(again.isEmpty, s"an enqueue of a finished id queued it again: ${again.map(_.id)}")
+      inspected <- errands.inspect(id)
+      _          = ensure(inspected.exists(run => run.state == RunState.Done && run.attempts == 1), s"the finished run changed: $inspected")
+      _          = ensure(inspected.exists(_.key.isEmpty), s"an enqueue of a finished id wrote its key: $inspected")
+    yield ()
+
+  private def callerIdKeyHolder(prefix: String): F[Unit] =
+    val name  = s"$prefix-caller-id-key"
+    val held  = RunId(s"$prefix-caller-id-held")
+    val fresh = RunId(s"$prefix-caller-id-fresh")
+    for
+      holder    <- enqueue(errand(name), key = "same")
+      byId      <- enqueue(errand(name), key = "same", id = Some(held))
+      _          = ensure(byId == Enqueued.AlreadyQueued(holder.id, RunState.Pending), s"an id with a held key returned $byId")
+      missing   <- errands.inspect(held)
+      _          = ensure(missing.isEmpty, s"an id with a held key was stored: $missing")
+      created   <- enqueue(errand(name), key = "other", id = Some(fresh))
+      _          = ensure(created == Enqueued.Queued(fresh), s"a new id with a free key returned $created")
+      inspected <- errands.inspect(fresh)
+      _          = ensure(inspected.exists(_.key.contains("other")), s"the keyed run by id lost its key: $inspected")
+    yield ()
+
+  private def enqueueAll(prefix: String): F[Unit] =
+    val name                                                = s"$prefix-enqueue-all"
+    val id                                                  = RunId(s"$prefix-enqueue-all-run")
+    def keyed(key: String): (Submission[A], EnqueueOptions) = errand(name)(payload) -> EnqueueOptions.default.withKey(key)
+    def byId: (Submission[A], EnqueueOptions)               = errand(name)(payload) -> EnqueueOptions.default.withId(id)
+    val batch                                               = List(errand(name)(payload) -> EnqueueOptions.default, keyed("held"), keyed("fresh"), keyed("fresh"), byId, byId)
+    for
+      holder  <- enqueue(errand(name), key = "held")
+      empty   <- errands.enqueueAll(List.empty[(Submission[A], EnqueueOptions)])(using F, codec, tx)
+      _        = ensure(empty.isEmpty, s"an empty batch returned $empty")
+      results <- errands.enqueueAll(batch)(using F, codec, tx)
+      _        = results match
+                   case List(Enqueued.Queued(_), held, fresh @ Enqueued.Queued(_), again, first, second) =>
+                     ensure(held == Enqueued.AlreadyQueued(holder.id), s"a held key in a batch returned $held")
+                     ensure(again == Enqueued.AlreadyQueued(fresh.id), s"a key repeated in a batch returned $again")
+                     ensure(first == Enqueued.Queued(id), s"a new id in a batch returned $first")
+                     ensure(second == Enqueued.AlreadyQueued(id), s"an id repeated in a batch returned $second")
+                   case other                                                                            => throw AssertionError(s"a batch returned $other")
+      plain   <- errands.inspect(results.head.id)
+      _        = ensure(plain.exists(run => run.state == RunState.Pending && run.attempts == 0 && run.maxAttempts == 3), s"a new run from a batch was stored as $plain")
+      later   <- errands.enqueueAll(List(errand(name)(payload)), 1.hour)(using F, codec, tx)
+      _        = ensure(later.forall(_.isNew) && later.size == 1, s"a delayed batch returned $later")
+      claims  <- take(name)
+      _        = ensure(claims.size == 4, s"a batch of six with two repeats and one delayed run left ${claims.size} runs to take instead of 4")
+    yield ()
+
+  private def expiresAfter(inspected: Option[Inspected[errands.Encoded]], duration: FiniteDuration): Boolean =
+    inspected.exists(run => run.finishedAt.nonEmpty && run.expiresAt == run.finishedAt.map(_.plusMillis(duration.toMillis)))
+
+  private def runRetention(prefix: String): F[Unit] =
+    val plain = errand(s"$prefix-retention")
+    val short = errand(s"$prefix-retention-short").withRetention(1.hour)
+    for
+      first     <- enqueue(plain)
+      claim     <- takeOne(plain.name)
+      _         <- errands.finish(claim)
+      done      <- errands.inspect(first.id)
+      _          = ensure(expiresAfter(done, retention), s"a finished run did not expire after the store retention: $done")
+      second    <- enqueue(short)
+      shortly   <- takeOne(short.name)
+      _         <- errands.finish(shortly)
+      shortDone <- errands.inspect(second.id)
+      _          = ensure(expiresAfter(shortDone, 1.hour), s"a finished run did not expire after its errand's retention: $shortDone")
+      third     <- enqueue(short)
+      _         <- errands.cancel(third.id)
+      cancelled <- errands.inspect(third.id)
+      _          = ensure(expiresAfter(cancelled, 1.hour), s"a cancelled run did not expire after its errand's retention: $cancelled")
+    yield ()
+
+  private def deadExpiry(prefix: String): F[Unit] =
+    val name = s"$prefix-dead-expiry"
+    for
+      queued <- enqueue(errand(name))
+      claim  <- takeOne(name)
+      _      <- errands.fail(claim, Failure(FailureKind.Permanent, "never"), None)
+      dead   <- errands.inspect(queued.id)
+      _       = deadRetention match
+                  case Some(duration) => ensure(expiresAfter(dead, duration), s"a dead run did not expire after deadRetention: $dead")
+                  case None           => ensure(dead.exists(_.expiresAt.isEmpty), s"a dead run expires without deadRetention: $dead")
+    yield ()
+
+  private def finishedPayload(prefix: String): F[Unit] =
+    val name = s"$prefix-finished-payload"
+    for
+      queued <- enqueue(errand(name))
+      claim  <- takeOne(name)
+      _      <- errands.finish(claim)
+      done   <- errands.inspect(queued.id)
+      kept    = done.exists(run => codec.encode(payload).toOption.contains(run.payload))
+      _       = ensure(kept != dropPayloadOnFinish, s"dropPayloadOnFinish is $dropPayloadOnFinish, but the payload was kept: $kept")
+    yield ()
+
+  private def scheduleRetention(prefix: String): F[Unit] =
+    val job = errand(s"$prefix-schedule-retention").withRetention(1.hour)
+    val id  = ScheduleId(s"$prefix-schedule-retention-id")
+    for
+      _      <- errands.schedule(job(payload), Every(lease), Missed.Once, Some(id))(using F, codec, tx)
+      _      <- advance(lease + 50.millis)
+      _      <- errands.advanceSchedules(Set(job.name), 1.minute)
+      _      <- errands.unschedule(id)(using F, tx)
+      claims <- take(job.name)
+      _       = ensure(claims.nonEmpty, "the schedule created no occurrence")
+      _      <- F.foreach(claims)(claim => F.void(errands.finish(claim)))
+      first  <- errands.inspect(claims.head.id)
+      _       = ensure(expiresAfter(first, 1.hour), s"a schedule occurrence did not expire after its errand's retention: $first")
+    yield ()
+
+  private def mixedKeyScopes(prefix: String): F[Unit] =
+    val plain  = errand(s"$prefix-scope-plain").withKeyScope(KeyScope.Pending)
+    val strict = errand(s"$prefix-scope-strict").withKeyScope(KeyScope.PendingAndRunning)
+    for
+      _           <- enqueue(plain, key = "same")
+      _           <- enqueue(strict, key = "same")
+      plainClaim  <- takeOne(plain.name)
+      strictClaim <- takeOne(strict.name)
+      plainNext   <- enqueue(plain, key = "same")
+      strictNext  <- enqueue(strict, key = "same")
+      _            = ensure(plainNext.isNew, s"a running pending-only key blocked a fresh run: $plainNext")
+      _            = ensure(strictNext == Enqueued.AlreadyQueued(strictClaim.id, RunState.Running), s"a running strict key did not block: $strictNext")
+      _           <- errands.finish(plainClaim)
+      _           <- errands.finish(strictClaim)
+      strictAfter <- enqueue(strict, key = "same")
+      _            = ensure(strictAfter.isNew, s"a finished strict key was not released: $strictAfter")
+    yield ()
+
+  private def statsByKindDetail(prefix: String): F[Unit] =
+    val busy     = s"$prefix-kinds-busy"
+    val finished = s"$prefix-kinds-finished"
+    for
+      _       <- enqueue(errand(busy))
+      _       <- enqueue(errand(busy))
+      _       <- enqueue(errand(busy))
+      running <- F.map(take(busy, upTo = 1))(_.head)
+      failing <- F.map(take(busy, upTo = 1))(_.head)
+      _       <- errands.fail(failing, Failure(FailureKind.Permanent, "never"), None)
+      _       <- enqueue(errand(finished))
+      done    <- takeOne(finished)
+      _       <- errands.finish(done)
+      byKind  <- errands.statsByKind
+      counted  = byKind.get(busy).map(stats => (stats.ready, stats.running, stats.dead))
+      _        = ensure(counted == Some((1L, 1L, 1L)), s"statsByKind counted $counted for a kind with one ready, one running and one dead run")
+      _        = ensure(byKind.get(busy).exists(_.oldestReadyAge.nonEmpty), "statsByKind did not report the oldest ready age")
+      _        = ensure(!byKind.contains(finished), s"statsByKind listed a kind with only finished runs: ${byKind.get(finished)}")
+      _       <- errands.finish(running)
+    yield ()
+
+  private def runDue(prefix: String): F[Unit] =
+    val job = errand(s"$prefix-run-due", attempts = 1)
+    for
+      first   <- enqueue(job)
+      second  <- enqueue(job)
+      later   <- enqueue(job, after = 1.hour)
+      claimed <- Runner(errands).handle(job)(_ => F.unit)(using F, codec).runDue
+      _        = ensure(claimed == 2, s"runDue claimed $claimed runs instead of the two due ones")
+      states  <- F.map(errands.inspect(first.id))(_.map(_.state))
+      states2 <- F.map(errands.inspect(second.id))(_.map(_.state))
+      waiting <- F.map(errands.inspect(later.id))(_.map(_.state))
+      _        = ensure(states == Some(RunState.Done) && states2 == Some(RunState.Done), s"runDue left the due runs $states and $states2")
+      _        = ensure(waiting == Some(RunState.Pending), s"runDue touched a run that was not due: $waiting")
     yield ()

@@ -7,19 +7,24 @@ object Dependencies {
     val scala3Next = "3.10.1"
 
     val mongo4s   = "7.1.0"
-    val metrics4s = "2.1.0"
+    val metrics4s = "2.1.1"
     val logging4s = "7.2.0"
 
     val catsEffect3       = "3.7.1"
     val catsEffectTesting = "1.8.0"
 
-    val zio = "2.1.27"
+    val zio = "2.1.28"
 
     val kyo = "1.0.0-RC7"
 
     val rapid = "2.10.0"
 
     val testcontainers = "2.0.5"
+
+    val mongoDriver = "5.17.0"
+    val jobrunr     = "9.1.1"
+    val jackson     = "2.23.1"
+    val medeia      = "1.0.10"
 
     val scalatest = "3.2.20"
   }
@@ -52,6 +57,15 @@ object Dependencies {
 
   object Zio {
     val zio = "dev.zio" %% "zio" % Versions.zio
+  }
+
+  object Benchmarks {
+    val mongo4sMedeia = "now.sendline"                  %% "mongo4s-bson-medeia"     % Versions.mongo4s
+    val medeia        = "de.megaera"                    %% "medeia"                  % Versions.medeia
+    val driverSync    = "org.mongodb"                    % "mongodb-driver-sync"     % Versions.mongoDriver
+    val jobrunr       = "org.jobrunr"                    % "jobrunr"                 % Versions.jobrunr
+    val jackson       = "com.fasterxml.jackson.core"     % "jackson-databind"        % Versions.jackson
+    val jacksonTime   = "com.fasterxml.jackson.datatype" % "jackson-datatype-jsr310" % Versions.jackson
   }
 
   object Kyo {

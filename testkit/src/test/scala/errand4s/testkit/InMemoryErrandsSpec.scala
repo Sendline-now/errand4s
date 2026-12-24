@@ -73,7 +73,7 @@ final class InMemoryErrandsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         first     <- errands.enqueueAuto(letter("first"), key = "k")
         taken     <- errands.take(1, Set("send-letter"), WorkerId("w"), 30.seconds, includeExpired = false).map(_.head)
         duplicate <- errands.enqueueAuto(letter("second"), key = "k")
-        _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id)
+        _          = duplicate shouldBe Enqueued.AlreadyQueued(first.id, RunState.Running)
         _         <- errands.finish(taken)
         again     <- errands.enqueueAuto(letter("third"), key = "k")
         _          = again shouldBe Enqueued.Queued(again.id)
@@ -273,6 +273,34 @@ final class InMemoryErrandsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         duration => IO(clock.advance(duration)),
         List("payload"),
         summon[Codec[String, Any]],
+      )(using summon[Effect[IO]], TxContext.none)
+      suite.run.map(failures => failures shouldBe empty)
+    }
+
+    "pass the shared conformance suite in the strict scope" in {
+      val clock   = ManualClock()
+      val errands = InMemoryErrands[IO, Any](clock, keyScope = KeyScope.PendingAndRunning)
+      val suite   = ConformanceSuite[IO, InMemoryTx[Any], String](
+        errands,
+        duration => IO(clock.advance(duration)),
+        List("payload"),
+        summon[Codec[String, Any]],
+        keyScope = KeyScope.PendingAndRunning,
+      )(using summon[Effect[IO]], TxContext.none)
+      suite.run.map(failures => failures shouldBe empty)
+    }
+
+    "pass the shared conformance suite with a short retention, deadRetention and dropPayloadOnFinish" in {
+      val clock   = ManualClock()
+      val errands = InMemoryErrands[IO, Any](clock, retention = 2.hours, deadRetention = Some(2.days), dropPayloadOnFinish = true)
+      val suite   = ConformanceSuite[IO, InMemoryTx[Any], String](
+        errands,
+        duration => IO(clock.advance(duration)),
+        List("payload"),
+        summon[Codec[String, Any]],
+        retention = 2.hours,
+        deadRetention = Some(2.days),
+        dropPayloadOnFinish = true,
       )(using summon[Effect[IO]], TxContext.none)
       suite.run.map(failures => failures shouldBe empty)
     }

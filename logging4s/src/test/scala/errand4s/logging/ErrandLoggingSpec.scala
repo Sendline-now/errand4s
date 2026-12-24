@@ -31,11 +31,12 @@ final class ErrandLoggingSpec extends AnyWordSpec, Matchers:
       val logging = ErrandLogging[IO](using logger)
       val program = for
         _ <- logging.observer.onEvent(RunnerEvent.Claimed("send-letter", RunId("id-1"), 1, 3))
-        _ <- logging.observer.onEvent(RunnerEvent.Retried("send-letter", RunId("id-1"), 1, 3, 10.millis, 1.second))
+        _ <- logging.observer.onEvent(RunnerEvent.Retried("send-letter", RunId("id-1"), 1, 3, 10.millis, 1.second, "java.lang.RuntimeException"))
         _ <- logging.observer.onEvent(RunnerEvent.Done("send-letter", RunId("id-1"), 2, 3, 20.millis))
-        _ <- logging.observer.onEvent(RunnerEvent.Dead("send-letter", RunId("id-1"), 2, 3, 20.millis, FailureKind.Handler))
+        _ <- logging.observer.onEvent(RunnerEvent.Dead("send-letter", RunId("id-1"), 2, 3, 20.millis, FailureKind.Handler, "java.lang.RuntimeException"))
         _ <- logging.observer.onEvent(RunnerEvent.LeaseLost("send-letter", RunId("id-1"), 2, 3))
         _ <- logging.observer.onEvent(RunnerEvent.Returned("send-letter", RunId("id-1"), 2, 3))
+        _ <- logging.observer.onEvent(RunnerEvent.OnDeadFailed("send-letter", RunId("id-1"), "java.lang.IllegalStateException"))
         _ <- logging.observer.onEvent(RunnerEvent.PollFailed(new RuntimeException("secret message")))
       yield
         val records = logger.messages.get.map(_._2)
@@ -45,6 +46,7 @@ final class ErrandLoggingSpec extends AnyWordSpec, Matchers:
         records should contain("errand dead")
         records should contain("errand lease lost")
         records should contain("errand returned at shutdown")
+        records should contain("errand onDead failed")
         records should contain("errand poll failed")
         records should not contain "secret message"
       program.unsafeRunSync()

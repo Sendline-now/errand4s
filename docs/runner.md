@@ -35,11 +35,37 @@ The method returns only the effect; there is no blocking thread or `Future` in t
 
 ## Registering handlers
 
-`handle(errand: Errand[A], concurrent: Int = 1)(body: Run[A] => F[Unit])` returns a new Runner with one more
+```scala
+def handle[A](
+    errand: Errand[A],
+    concurrent: Int = 1,
+    timeout: FiniteDuration | Option[FiniteDuration] = Duration.Zero,
+    lease: FiniteDuration | Option[FiniteDuration] = Duration.Zero,
+    onDead: Option[(Run[A], Failure) => F[Unit]] = None,
+)(body: Run[A] => F[Unit]): Runner[F, E]
+```
+
+returns a new Runner with one more
 handler. Handlers are registered by the errand **name**, not by object identity. A second handler for the same
 name, including one with a different payload type, throws `DuplicateHandler` (an `InvalidConfiguration`) on
 the `handle` call, before any work is claimed. An empty errand name and `concurrent < 1` are rejected the same
 way.
+
+A `timeout` or `lease` given as a duration or as `Some(duration)` overrides the Runner-wide value for this errand
+only. `Duration.Zero` and `None` inherit it. A value that is set must be at least one millisecond: `Some(Duration.Zero)`,
+a negative value or `500.micros` throws `InvalidConfiguration`. The same settings can be bundled in
+`HandlerOptions` and passed to `handleWith`, for example
+`handleWith(sendLetter, HandlerOptions.default.withConcurrency(2).withTimeout(1.minute).withLease(90.seconds))(body)`.
+`handleWith(errand, options, onDead)(body)` sets the callback too. `HandlerOptions` has a private constructor:
+start from `HandlerOptions.default`.
+Retention is set on the errand definition itself: `sendLetter.withRetention(1.hour)` overrides the store's
+`retention` for runs of that errand, including their `done` expiry, cancellation and the runs of its schedules.
+`onDead` is called once after the dead write is accepted, with the decoded `Run[A]` and the `Failure`. It is
+at-most-once: a process that stops between writing the state and calling the callback loses the call. A callback
+that fails is reported as `RunnerEvent.OnDeadFailed(name, runId, errorClass)` and not retried; the callback must not
+be the only place where a domain invariant is recorded. It is not called for a decode failure, because no payload
+can be decoded, and not for a run that the reaper buries as `Abandoned` after its worker died: the reaper writes
+those in bulk and reports only `RunnerEvent.Abandoned(count)`.
 
 `Runner(errands)` itself needs no `Effect`; `run` does. The Runner is immutable: every builder method returns a
 new Runner with one setting changed. The schedule tick runs for the names in the handler registry; only register
@@ -52,7 +78,7 @@ an errand with the payload type its handler expects. See [Errands and retries](e
    advance a schedule.
 2. A failed poll (store unavailable, primary step-up, a transient driver error) is caught: the Runner reports
    `RunnerEvent.PollFailed`, waits and polls again. It does not stop; only cancellation stops the loop.
-3. On each poll advance the due schedules and ask `actionable(handledNames, includeExpired)` which kinds have something to take. That is one question for all registered kinds, not one per kind. If a kind has free slots, call
+3. Advance the due schedules, at most once per `pollEvery`. With more than one registered kind, ask `actionable(handledNames, includeExpired)` which kinds have something to take: one question for all of them, not one per kind. With one kind, skip the question and try to take. If a kind has free slots, call
    `take(upTo = free, of = Set(name), worker, lease, includeExpired)` for that kind. One kind at a time gives the
    oldest-due order per kind and prevents a busy kind from starving a rare one.
 4. Decode each claimed payload with the codec registered for its name, including a decoder that throws. A decode
@@ -67,25 +93,57 @@ an errand with the payload type its handler expects. See [Errands and retries](e
    A failed outcome write is retried every `writeRetryEvery` while a lease keeper keeps renewing the claim, so a
    finished handler is not run again just because the first `finish` write failed. Only a lost token (`Late`)
    stops the retry loop.
-8. When a poll took work or a handler finished, poll again at once; when every slot is busy, check the free-slot count after a short
-   pause (up to 10 ms) without a database query. Otherwise sleep `pollEvery` with a random factor in [0.8, 1.0],
-   then poll again. The length is a liveness choice, not a
-   correctness one: a poll may run late; the server clock and the indexes decide eligibility.
+8. When a poll took work or a handler finished, poll again at once; when every slot is busy, wait without a database
+   query until a handler finishes. Otherwise sleep `pollEvery` with a random factor in [0.8, 1.0], then poll again. A
+   handler that finishes, or an enqueue in the same process, ends either wait at once: the Runner waits on a signal
+   and not in steps. The length is a liveness choice, not a correctness one: a poll may run late; the server clock and
+   the indexes decide eligibility.
 
 `withHandlerTimeout(d)` races the handler against a sleep of `d`. If the sleep wins, the handler is cancelled and
 `HandlerTimedOut(d)` follows the normal retry policy (a `Handler` failure, counted attempt). The timeout is
 per handler invocation, not a lease setting; without it a stuck handler holds its slot and renews its lease forever.
-`withoutHandlerTimeout` removes it.
+`withoutHandlerTimeout` removes it. A timeout **cancels and waits for the handler**: `race` does not return until
+the loser has observed cancellation. A blocking client such as `IO.blocking(Thread.sleep(...))` cannot be
+interrupted, so the deadline is reported after the blocking call returns, not after `d`; the slot and the lease
+are held for that whole time. A handler in an uncancelable step behaves the same way. The work may already have
+happened before the timeout is reported, and the retry may do it again (at-least-once). Put the first deadline in
+the client itself (SMTP, HTTP, the blocking executor), and use the Runner timeout as the outer safety net.
+`runner.deadOnTimeout` changes what a timeout means: instead of following the retry policy it writes the run
+dead immediately; `retryOnTimeout` restores the default.
 
 `enqueueAuto` also wakes the Runners that were built with the same store value in the same process, so a local job does
 not wait for `pollEvery`. Everything else waits for the next poll: a job from another process, from another store value,
 or from a transaction, which nobody may see before the commit.
 [Transactions](transactions.md#side-effects-must-stay-outside) shows how to wake the Runner after a commit.
 
+## Processing what is due once
+
+`runner.runDue: F[Int]` advances the registered schedules, takes only work that is due, waits for those handlers
+and returns how many runs it claimed (a retried attempt is another claim). It polls again while the last poll
+claimed something, so a retry with a zero backoff is handled in the same call. It does not start the polling
+loop, sleep for `pollEvery`, reclaim future work, or stop timers; with `ManualClock` a test can enqueue, advance
+the clock, call `runDue` and inspect the result without background fibers. It is also useful for a command-line
+job that should drain the currently ready queue and exit. A delayed run stays pending, and a failed run with a
+non-zero backoff stays pending until the clock reaches its retry time.
+
+`runDue` stops claiming after 10,000 runs (`Runner.RunDueLimit`); `runDue(maxClaims)` sets another bound, at least
+one. The bound matters when a handler enqueues its own errand: without it the call would never return. Call it
+again while it returns the bound to drain a longer queue. When `runDue` is cancelled or a poll fails, it stops the
+same way `run` does: running handlers get `shutdownGrace` to finish, and the rest are cancelled and returned to the
+queue.
+
+## Events and logs
+
+`RunnerEvent.Retried` and `RunnerEvent.Dead` carry `errorClass: String`, the throwable class name (never its
+message), and `ErrandLogRecord` carries the same field. `ErrandLogging` writes `claimed` at debug; the done,
+retry and dead lines remain at info/warn. `ErrandLogging` does not log payloads.
+
 Expired leases are reclaimed on the slower `reclaimEvery` cadence (default 30 seconds): on those polls
 `includeExpired` is true and `reap(handledNames)` is called once before `actionable`. Between them only pending-due work is queried. A poll that took over expired runs looks for more at once, so the runs of
-a crashed copy do not wait for `reclaimEvery` one by one. A poll that finds nothing sends four small commands, however
-many kinds are registered: the server's time and the due schedules, then the server's time and one `distinct`.
+a crashed copy do not wait for `reclaimEvery` one by one. With one registered kind, a poll
+that finds nothing is one `take` that finds nothing, plus the due schedules once per `pollEvery`. With more kinds it
+first asks which have work: the server's time and one `distinct`. The schedules are found with `$$NOW`, so the
+server's time is read for them only when one is due.
 
 `reap` moves only expired running runs whose attempts are exhausted to `dead` with `FailureKind.Abandoned`. `RunnerEvent.Abandoned(count)` tells how many there were. An
 expired running run with attempts left is simply claimable by the next `take(..., includeExpired = true)`, with
@@ -159,7 +217,7 @@ document at enqueue; `concurrent` limits are local to each Runner and may differ
 | `lease(d)` | 30 seconds | lease length requested on `take`; renewed every `d / 3` |
 | `writeRetryEvery(d)` | 100 ms | delay between retries of a failed `finish`/`fail` write |
 | `withHandlerTimeout(d)` / `withoutHandlerTimeout` | no timeout | per-invocation handler deadline; expiry is a retryable `Handler` failure |
-| `observe(observer)` / `onEvent(f)` | empty | receives `Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned` and `PollFailed`; observer errors are ignored |
+| `observe(observer)` / `onEvent(f)` | empty | receives `Claimed`, `Done`, `Retried`, `Dead`, `LeaseLost`, `Returned`, `Abandoned`, `OnDeadFailed` and `PollFailed`; observer errors are ignored |
 
 `pollEvery`, `reclaimEvery` and `lease` must be positive; the two grace values may be zero. Changing a setting
 returns a new immutable Runner. The worker id is generated once per `run` from the host name, the process id and a random part; the

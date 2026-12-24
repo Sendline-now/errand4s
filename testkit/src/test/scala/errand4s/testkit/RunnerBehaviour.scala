@@ -50,16 +50,17 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
       val flaky  = () => F.suspend(if beats.incrementAndGet() == 1 then F.raiseError(RuntimeException("one blip")) else F.unit)
       val job    = Errand[String]("blip")
       val runner = Runner(hooked(store, RunnerHooks(beforeExtend = flaky)))
-        .handle(job)(_ => F.sleep(900.millis))
+        .handle(job)(_ => F.sleep(3300.millis))
         .pollEvery(10.millis)
-        .lease(450.millis)
+        .lease(3.seconds)
+        .writeRetryEvery(100.millis)
         .onEvent(events.record)
 
       val done = run {
         for
           queued <- store.enqueueAuto(job("x"))
           fiber  <- F.start(runner.run)
-          done   <- waitFor(isIn(store, queued.id, RunState.Done))
+          done   <- waitFor(isIn(store, queued.id, RunState.Done), within = 15.seconds)
           _      <- fiber.cancel
         yield done
       }
@@ -162,6 +163,29 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
       done shouldBe true
     }
 
+    "start a run that is enqueued in its process while it waits, whatever pollEvery says" in {
+      val store  = InMemoryErrands[F, Any](ManualClock())
+      val calls  = AtomicInteger(0)
+      val job    = Errand[String]("woken")
+      val runner = Runner(store)
+        .handle(job)(_ => F.delay(calls.incrementAndGet(): Unit))
+        .pollEvery(1.minute)
+
+      val done = run {
+        for
+          fiber <- F.start(runner.run)
+          _     <- F.sleep(200.millis)
+          _     <- store.enqueueAuto(job("first"))
+          first <- waitFor(F.delay(calls.get == 1))
+          _     <- store.enqueueAuto(job("second"))
+          both  <- waitFor(F.delay(calls.get == 2))
+          _     <- fiber.cancel
+        yield first && both
+      }
+
+      done shouldBe true
+    }
+
     "take over all the runs of a worker that died, without waiting for the next reclaim" in {
       val clock  = ManualClock()
       val store  = InMemoryErrands[F, Any](clock)
@@ -232,7 +256,7 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
     "stop when it is told to, even if it never has a reason to sleep" in {
       val store                                          = InMemoryErrands[F, Any](ManualClock())
       val polls                                          = AtomicInteger(0)
-      lazy val restless: Hooked[F, InMemoryTx[Any], Any] = hooked(store, RunnerHooks(beforeActionable = () => wake))
+      lazy val restless: Hooked[F, InMemoryTx[Any], Any] = hooked(store, RunnerHooks(beforeTake = () => wake))
       def wake: F[Unit]                                  = F.delay {
         polls.incrementAndGet(): Unit
         LocalWakeup.signal(restless)

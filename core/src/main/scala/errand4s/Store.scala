@@ -19,11 +19,17 @@ enum RunState:
 
 enum Enqueued:
   case Queued(runId: RunId)
-  case AlreadyQueued(runId: RunId)
+  case AlreadyQueued(runId: RunId, runState: RunState = RunState.Pending)
 
   def id: RunId = this match
-    case Queued(runId)        => runId
-    case AlreadyQueued(runId) => runId
+    case Queued(runId)           => runId
+    case AlreadyQueued(runId, _) => runId
+
+  def state: RunState = this match
+    case Queued(_)           => RunState.Pending
+    case AlreadyQueued(_, s) => s
+
+  def isNew: Boolean = this.isInstanceOf[Queued]
 
 enum LeaseResult:
   case Extended(until: Instant)
@@ -53,6 +59,7 @@ final case class Claimed[E](
     startedAt: Instant,
     leaseToken: Long,
     owner: String,
+    retention: Option[FiniteDuration] = None,
 )
 
 final case class DeadLetter(
@@ -90,6 +97,7 @@ final case class Inspected[E](
     owner: Option[String] = None,
     leaseUntil: Option[Instant] = None,
     startedAt: Option[Instant] = None,
+    expiresAt: Option[Instant] = None,
 )
 
 trait ErrandPosting[F[*], Tx]:
@@ -103,17 +111,50 @@ trait ErrandPosting[F[*], Tx]:
       TxContext[Tx],
   ): F[ScheduleId]
 
-  def enqueue[A](submission: Submission[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "")(using
+  def enqueue[A](submission: Submission[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "", id: Option[RunId] = None)(using
       Effect[F],
       Codec[A, Encoded],
       TxContext[Tx],
   ): F[Enqueued]
 
-  def enqueueAuto[A](submission: Submission[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "")(using
+  def enqueue[A](submission: Submission[A], id: RunId)(using Effect[F], Codec[A, Encoded], TxContext[Tx]): F[Enqueued] =
+    enqueue(submission, id = Some(id))
+
+  def enqueueAuto[A](submission: Submission[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "", id: Option[RunId] = None)(using
       Effect[F],
       Codec[A, Encoded],
   ): F[Enqueued] =
-    enqueue(submission, after, key)(using summon[Effect[F]], summon[Codec[A, Encoded]], TxContext.none)
+    enqueue(submission, after, key, id)(using summon[Effect[F]], summon[Codec[A, Encoded]], TxContext.none)
+
+  def enqueueAuto[A](submission: Submission[A], id: RunId)(using Effect[F], Codec[A, Encoded]): F[Enqueued] =
+    enqueueAuto(submission, id = Some(id))
+
+  def enqueue[A](submission: Submission[A], options: EnqueueOptions)(using Effect[F], Codec[A, Encoded], TxContext[Tx]): F[Enqueued] =
+    enqueue(submission, options.after, options.key, options.id)
+
+  def enqueueAuto[A](submission: Submission[A], options: EnqueueOptions)(using Effect[F], Codec[A, Encoded]): F[Enqueued] =
+    enqueueAuto(submission, options.after, options.key, options.id)
+
+  def enqueueAll[A](entries: Iterable[(Submission[A], EnqueueOptions)])(using F: Effect[F], codec: Codec[A, Encoded], tx: TxContext[Tx]): F[List[Enqueued]] =
+    def loop(remaining: List[(Submission[A], EnqueueOptions)], done: List[Enqueued]): F[List[Enqueued]] =
+      remaining match
+        case Nil                           => F.pure(done.reverse)
+        case (submission, options) :: rest => F.flatMap(enqueue(submission, options))(enqueued => loop(rest, enqueued :: done))
+    loop(entries.toList, Nil)
+
+  def enqueueAll[A](submissions: Iterable[Submission[A]], after: FiniteDuration = Duration.Zero)(using
+      F: Effect[F],
+      codec: Codec[A, Encoded],
+      tx: TxContext[Tx],
+  ): F[List[Enqueued]] =
+    if after.toMillis < 0 then F.raiseError(IllegalArgumentException("after must not be negative"))
+    else enqueueAll(submissions.map(_ -> EnqueueOptions.default.withAfter(after)))
+
+  def enqueueAllAuto[A](entries: Iterable[(Submission[A], EnqueueOptions)])(using Effect[F], Codec[A, Encoded]): F[List[Enqueued]] =
+    enqueueAll(entries)(using summon[Effect[F]], summon[Codec[A, Encoded]], TxContext.none)
+
+  def enqueueAllAuto[A](submissions: Iterable[Submission[A]], after: FiniteDuration = Duration.Zero)(using Effect[F], Codec[A, Encoded]): F[List[Enqueued]] =
+    enqueueAll(submissions, after)(using summon[Effect[F]], summon[Codec[A, Encoded]], TxContext.none)
 
   def schedule[A](submission: Submission[A], rule: ScheduleRule, missed: Missed = Missed.Once, id: Option[ScheduleId] = None)(using
       Effect[F],
@@ -143,6 +184,8 @@ trait ErrandPosting[F[*], Tx]:
 
   def unscheduleAuto(id: ScheduleId)(using Effect[F]): F[Change] =
     unschedule(id)(using summon[Effect[F]], TxContext.none)
+
+  def findByKey(name: String, key: String)(using Effect[F]): F[Option[Inspected[Encoded]]]
 
 trait ErrandExecution[F[*]]:
   type Encoded
@@ -175,8 +218,6 @@ trait ErrandExecution[F[*]]:
 
   def stats(using Effect[F]): F[QueueStats]
 
-  def findByKey(name: String, key: String)(using Effect[F]): F[Option[Inspected[Encoded]]]
-
   def pending(of: Set[String], limit: Int)(using Effect[F]): F[List[Inspected[Encoded]]]
 
   def running(of: Set[String], limit: Int)(using Effect[F]): F[List[Inspected[Encoded]]]
@@ -198,6 +239,20 @@ trait ErrandExecution[F[*]]:
 
 trait Errands[F[*], Tx] extends ErrandPosting[F, Tx], ErrandExecution[F]:
   type Encoded
+
+  def unscheduleExcept(keep: Set[ScheduleId])(using F: Effect[F], tx: TxContext[Tx]): F[Int] =
+    def loop(ids: List[ScheduleId], removed: Int): F[Int] =
+      ids match
+        case Nil          => F.pure(removed)
+        case head :: tail =>
+          F.flatMap(unschedule(head)(using F, tx)) {
+            case Change.Unscheduled => loop(tail, removed + 1)
+            case _                  => loop(tail, removed)
+          }
+    F.flatMap(schedules(Set.empty, Int.MaxValue))(all => loop(all.map(_.id).filterNot(keep.contains), 0))
+
+  def unscheduleExceptAuto(keep: Set[ScheduleId])(using F: Effect[F]): F[Int] =
+    unscheduleExcept(keep)(using F, TxContext.none)
 
 object Keys:
   def normalize(key: String | Option[String]): Option[String] = key match

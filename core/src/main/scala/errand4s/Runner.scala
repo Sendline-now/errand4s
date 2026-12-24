@@ -1,29 +1,39 @@
 package errand4s
 
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.{CompletableFuture, ConcurrentHashMap}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 import java.util.concurrent.TimeUnit
 
-import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.jdk.CollectionConverters.given
 import scala.util.control.NonFatal
 
 private[errand4s] trait Handler[F[*], E]:
   def name: String
   def concurrent: Int
+  def timeout: Option[FiniteDuration]
+  def lease: Option[FiniteDuration]
   def invoke(claim: Claimed[E]): Either[Failure, F[Unit]]
+  def onDead(claim: Claimed[E], failure: Failure): F[Unit]
 
 private[errand4s] final class InFlight[F[*], E](val handler: Handler[F, E], val claim: Claimed[E]):
   val done     = new AtomicBoolean(false)
   val released = new AtomicBoolean(false)
   val fiber    = new AtomicReference[Fiber[F, Unit]](null)
 
-private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]], val observers: List[RunnerObserver[F]]):
+enum TimeoutAction:
+  case Retry
+  case Dead
+
+private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]], val observers: List[RunnerObserver[F]], val limit: Int = Int.MaxValue):
   val stopping       = new AtomicBoolean(false)
   val taking         = new AtomicBoolean(false)
   val reclaiming     = new AtomicBoolean(false)
   val nextReclaim    = new AtomicLong(Long.MinValue)
+  val nextAdvance    = new AtomicLong(Long.MinValue)
   val wake           = new AtomicBoolean(false)
+  val waiter         = new AtomicReference[CompletableFuture[Unit]](null)
+  val claimed        = new AtomicInteger(0)
   val active         = ConcurrentHashMap.newKeySet[InFlight[F, E]]()
   private val counts = new ConcurrentHashMap[String, AtomicInteger]()
 
@@ -46,7 +56,12 @@ private[errand4s] final class RunnerState[F[*], E](handlers: List[Handler[F, E]]
     if active.remove(inFlight) then
       val counter = counts.get(inFlight.handler.name)
       if counter != null then counter.decrementAndGet(): Unit
-      wake.set(true)
+      wakeUp()
+
+  def wakeUp(): Unit =
+    wake.set(true)
+    val waiting = waiter.get()
+    if waiting != null then waiting.complete(()): Unit
 
 final class Runner[F[*], E] private (
     val errands: ErrandExecution[F] { type Encoded = E },
@@ -59,20 +74,32 @@ final class Runner[F[*], E] private (
     val writeRetryEvery: FiniteDuration,
     val observers: List[RunnerObserver[F]],
     val handlerTimeout: Option[FiniteDuration],
+    val timeoutAction: TimeoutAction = TimeoutAction.Retry,
 ):
 
-  def handle[A](errand: Errand[A], concurrent: Int = 1)(body: Run[A] => F[Unit])(using
+  def handle[A](
+      errand: Errand[A],
+      concurrent: Int = 1,
+      timeout: FiniteDuration | Option[FiniteDuration] = Duration.Zero,
+      lease: FiniteDuration | Option[FiniteDuration] = Duration.Zero,
+      onDead: Option[(Run[A], Failure) => F[Unit]] = None,
+  )(body: Run[A] => F[Unit])(using
       F: Effect[F],
       codec: Codec[A, E],
   ): Runner[F, E] =
     if errand.name.trim.isEmpty then throw InvalidConfiguration("errand name must not be empty")
     if concurrent < 1 then throw InvalidConfiguration("concurrent must be at least 1")
+    val effTimeout   = Runner.handlerSetting(timeout, "timeout")
+    val effLease     = Runner.handlerSetting(lease, "lease")
     if handlers.exists(_.name == errand.name) then throw DuplicateHandler(errand.name)
-    val requested = concurrent
-    val bound     = new Handler[F, E]:
-      val name: String                                        = errand.name
-      val concurrent: Int                                     = requested
-      def invoke(claim: Claimed[E]): Either[Failure, F[Unit]] =
+    val requested    = concurrent
+    val deadCallback = onDead
+    val bound        = new Handler[F, E]:
+      val name: String                                         = errand.name
+      val concurrent: Int                                      = requested
+      val timeout: Option[FiniteDuration]                      = effTimeout
+      val lease: Option[FiniteDuration]                        = effLease
+      def invoke(claim: Claimed[E]): Either[Failure, F[Unit]]  =
         try
           codec.decode(claim.payload) match
             case Left(error)    =>
@@ -81,41 +108,83 @@ final class Runner[F[*], E] private (
               val run = Run(claim.id, claim.name, payload, claim.attempt, claim.maxAttempts, claim.enqueuedAt, claim.startedAt)
               Right(F.suspend(body(run)))
         catch case NonFatal(error) => Left(Runner.undecodable(error))
-    new Runner(errands, handlers :+ bound, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout)
+      def onDead(claim: Claimed[E], failure: Failure): F[Unit] =
+        deadCallback match
+          case None         => F.unit
+          case Some(notify) =>
+            val decoded =
+              try codec.decode(claim.payload)
+              catch case NonFatal(error) => Left(CodecException(Option(error.getMessage).getOrElse(error.getClass.getName), error))
+            decoded match
+              case Left(_)        => F.unit
+              case Right(payload) =>
+                val run = Run(claim.id, claim.name, payload, claim.attempt, claim.maxAttempts, claim.enqueuedAt, claim.startedAt)
+                F.suspend(notify(run, failure))
+    new Runner(
+      errands,
+      handlers :+ bound,
+      pollEvery,
+      reclaimEvery,
+      missedGrace,
+      shutdownGrace,
+      Runner.this.lease,
+      writeRetryEvery,
+      observers,
+      handlerTimeout,
+      timeoutAction
+    )
+
+  def handleWith[A](errand: Errand[A], options: HandlerOptions)(body: Run[A] => F[Unit])(using
+      F: Effect[F],
+      codec: Codec[A, E],
+  ): Runner[F, E] =
+    handle(errand, options.concurrent, options.timeout, options.lease)(body)
+
+  def handleWith[A](errand: Errand[A], options: HandlerOptions, onDead: (Run[A], Failure) => F[Unit])(body: Run[A] => F[Unit])(using
+      F: Effect[F],
+      codec: Codec[A, E],
+  ): Runner[F, E] =
+    handle(errand, options.concurrent, options.timeout, options.lease, Some(onDead))(body)
 
   def pollEvery(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis > 0, "pollEvery must be positive")
-    new Runner(errands, handlers, duration, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout)
+    new Runner(errands, handlers, duration, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout, timeoutAction)
 
   def reclaimEvery(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis > 0, "reclaimEvery must be positive")
-    new Runner(errands, handlers, pollEvery, duration, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout)
+    new Runner(errands, handlers, pollEvery, duration, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout, timeoutAction)
 
   def missedGrace(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis >= 0, "missedGrace must not be negative")
-    new Runner(errands, handlers, pollEvery, reclaimEvery, duration, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout)
+    new Runner(errands, handlers, pollEvery, reclaimEvery, duration, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout, timeoutAction)
 
   def shutdownGrace(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis >= 0, "shutdownGrace must not be negative")
-    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, duration, lease, writeRetryEvery, observers, handlerTimeout)
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, duration, lease, writeRetryEvery, observers, handlerTimeout, timeoutAction)
 
   def lease(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis > 0, "lease must be positive")
-    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, duration, writeRetryEvery, observers, handlerTimeout)
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, duration, writeRetryEvery, observers, handlerTimeout, timeoutAction)
 
   def writeRetryEvery(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis > 0, "writeRetryEvery must be positive")
-    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, duration, observers, handlerTimeout)
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, duration, observers, handlerTimeout, timeoutAction)
 
   def observe(observer: RunnerObserver[F]): Runner[F, E] =
-    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers :+ observer, handlerTimeout)
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers :+ observer, handlerTimeout, timeoutAction)
 
   def withHandlerTimeout(duration: FiniteDuration): Runner[F, E] =
     require(duration.toMillis > 0, "handlerTimeout must be positive")
-    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, Some(duration))
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, Some(duration), timeoutAction)
 
   def withoutHandlerTimeout: Runner[F, E] =
-    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, None)
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, None, timeoutAction)
+
+  def deadOnTimeout: Runner[F, E] =
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout, TimeoutAction.Dead)
+
+  def retryOnTimeout: Runner[F, E] =
+    new Runner(errands, handlers, pollEvery, reclaimEvery, missedGrace, shutdownGrace, lease, writeRetryEvery, observers, handlerTimeout, TimeoutAction.Retry)
 
   def onEvent(listener: RunnerEvent => F[Unit]): Runner[F, E] =
     observe(RunnerObserver(listener))
@@ -127,8 +196,31 @@ final class Runner[F[*], E] private (
         val state        = new RunnerState[F, E](handlers, observers)
         val names        = handlers.map(_.name).toSet
         val worker       = WorkerId(s"${hostname()}:${ProcessHandle.current().pid()}:${RunIds.newId()}")
-        val registration = LocalWakeup.register(errands.asInstanceOf[AnyRef], () => state.wake.set(true): Unit)
+        val registration = LocalWakeup.register(errands.asInstanceOf[AnyRef], () => state.wakeUp())
         F.guarantee(loop(state, names, worker))(F.guarantee(shutdown(state))(F.delay(registration.close(): Unit)))
+      }
+
+  def runDue(using F: Effect[F]): F[Int] = runDue(Runner.RunDueLimit)
+
+  def runDue(maxClaims: Int)(using F: Effect[F]): F[Int] =
+    if maxClaims < 1 then F.raiseError(InvalidConfiguration("maxClaims must be at least 1"))
+    else
+      F.suspend {
+        val state               = new RunnerState[F, E](handlers, observers, maxClaims)
+        val names               = handlers.map(_.name).toSet
+        val worker              = WorkerId(s"${hostname()}:${ProcessHandle.current().pid()}:${RunIds.newId()}")
+        def waitActive: F[Unit] =
+          if state.active.isEmpty then F.unit
+          else F.flatMap(F.sleep(FiniteDuration(5, TimeUnit.MILLISECONDS)))(_ => waitActive)
+        def step: F[Int]        =
+          F.flatMap(F.delay { state.nextReclaim.set(Long.MinValue); state.nextAdvance.set(Long.MinValue) }) { _ =>
+            F.flatMap(pollOnce(state, names, worker)) { claimed =>
+              F.flatMap(waitActive) { _ =>
+                if claimed && state.claimed.get() < maxClaims then step else F.pure(state.claimed.get())
+              }
+            }
+          }
+        F.guarantee(step)(shutdown(state))
       }
 
   private def hostname(): String =
@@ -143,7 +235,7 @@ final class Runner[F[*], E] private (
     if state.stopping.get() then F.unit
     else
       val freeTotal = handlers.foldLeft(0)((total, handler) => total + math.max(0, handler.concurrent - state.activeFor(handler.name)))
-      if freeTotal == 0 && !state.active.isEmpty then F.flatMap(F.sleep(slotPause))(_ => loop(state, names, worker))
+      if freeTotal == 0 && !state.active.isEmpty then F.flatMap(sleepWithWake(state, slotPause))(_ => loop(state, names, worker))
       else
         val polled: F[Option[Boolean]] = F.handleErrorWith(F.map(pollOnce(state, names, worker))(claimed => Option(claimed))) { error =>
           if error.isInstanceOf[InterruptedException] then F.raiseError(error)
@@ -170,14 +262,14 @@ final class Runner[F[*], E] private (
     }
 
   private def sleepWithWake(state: RunnerState[F, E], duration: FiniteDuration)(using F: Effect[F]): F[Unit] =
-    if state.wake.getAndSet(false) then F.unit
-    else
-      val chunk = FiniteDuration(math.max(1L, math.min(50L, duration.toMillis)), TimeUnit.MILLISECONDS)
-      F.flatMap(F.sleep(chunk)) { _ =>
-        if state.wake.getAndSet(false) then F.unit
-        else if duration > chunk then sleepWithWake(state, duration - chunk)
-        else F.unit
-      }
+    F.suspend {
+      val signal = new CompletableFuture[Unit]()
+      state.waiter.set(signal)
+      if state.wake.getAndSet(false) then F.unit
+      else
+        signal.completeOnTimeout((), math.max(1L, duration.toNanos), TimeUnit.NANOSECONDS): Unit
+        F.map(F.await(signal))(_ => state.wake.set(false))
+    }
 
   private def pollOnce(state: RunnerState[F, E], names: Set[String], worker: WorkerId)(using F: Effect[F]): F[Boolean] =
     F.flatMap(F.monotonic) { now =>
@@ -188,9 +280,11 @@ final class Runner[F[*], E] private (
         if includeExpired
         then F.flatMap(errands.reap(names))(count => if count > 0 then notify(state, RunnerEvent.Abandoned(count)) else F.unit)
         else F.unit
+      val advanceNow     = now.toNanos >= state.nextAdvance.get()
+      if advanceNow then state.nextAdvance.set(now.toNanos + pollEvery.toNanos): Unit
       F.flatMap(reaped) { _ =>
-        F.flatMap(advance(state, names)) { _ =>
-          F.flatMap(errands.actionable(names, includeExpired)) { actionable =>
+        F.flatMap(if advanceNow then advance(state, names) else F.unit) { _ =>
+          F.flatMap(if names.size == 1 then F.pure(names.toList) else errands.actionable(names, includeExpired)) { actionable =>
             val known                                                          = actionable.filter(names.contains)
             def fillAll(remaining: List[String], claimed: Boolean): F[Boolean] =
               remaining match
@@ -219,7 +313,7 @@ final class Runner[F[*], E] private (
     handlers.find(_.name == name) match
       case None          => F.pure(false)
       case Some(handler) =>
-        val free = handler.concurrent - state.activeFor(name)
+        val free = math.min(handler.concurrent - state.activeFor(name), state.limit - state.claimed.get())
         if free <= 0 then
           F.delay {
             if wasReclaiming then reclaimAgain(state)
@@ -227,7 +321,7 @@ final class Runner[F[*], E] private (
           }
         else
           val taking  = F.guarantee(
-            F.flatMap(errands.take(free, Set(name), worker, lease, includeExpired)) { claims =>
+            F.flatMap(errands.take(free, Set(name), worker, handler.lease.getOrElse(lease), includeExpired)) { claims =>
               if includeExpired && claims.exists(_.attempt > 1) then reclaimAgain(state)
               val begin = if state.stopping.get() then (claim: Claimed[E]) => F.void(F.attempt(errands.returnNow(claim))) else startClaim(state, handler, _)
               F.map(F.foreach(claims)(begin))(_ => claims.nonEmpty)
@@ -243,6 +337,7 @@ final class Runner[F[*], E] private (
   private def startClaim(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E])(using F: Effect[F]): F[Unit] =
     F.suspend {
       val inFlight = state.register(handler, claim)
+      state.claimed.incrementAndGet(): Unit
       val task     = runClaim(state, handler, claim, inFlight)
       val claimed  = RunnerEvent.Claimed(claim.name, claim.id, claim.attempt, claim.maxAttempts)
       F.flatMap(notify(state, claimed)) { _ =>
@@ -260,32 +355,32 @@ final class Runner[F[*], E] private (
   private def runClaim(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], inFlight: InFlight[F, E])(using
       F: Effect[F]
   ): F[Unit] =
-    F.guarantee(runClaimBody(state, handler, claim, inFlight))(F.delay(state.done(inFlight): Unit))
+    F.guarantee(F.suspend(runClaimBody(state, handler, claim, inFlight)))(F.delay(state.done(inFlight): Unit))
 
   private def runClaimBody(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], inFlight: InFlight[F, E])(using
       F: Effect[F]
   ): F[Unit] =
     invoke(handler, claim) match
-      case Left(failure) => recordFailure(state, claim, failure, None, FiniteDuration(0, TimeUnit.NANOSECONDS))
+      case Left(failure) => recordFailure(state, handler, claim, failure, None, FiniteDuration(0, TimeUnit.NANOSECONDS), "errand4s.CodecException")
       case Right(action) =>
         F.flatMap(F.monotonic) { started =>
-          val attempt = handlerTimeout match
+          val attempt = handler.timeout.orElse(handlerTimeout) match
             case None        => outcomeOf(action)
             case Some(limit) =>
               F.flatMap(F.race(outcomeOf(action), F.sleep(limit))) {
                 case Left(outcome) => F.pure(outcome)
                 case Right(_)      => F.pure(Left(HandlerTimedOut(limit)))
               }
-          F.flatMap(F.race(attempt, keepLease(claim))) {
+          F.flatMap(F.race(attempt, keepLease(claim, handler.lease.getOrElse(lease)))) {
             case Left(Right(()))                          =>
               F.flatMap(F.monotonic) { ended =>
                 val event = RunnerEvent.Done(claim.name, claim.id, claim.attempt, claim.maxAttempts, ended - started)
-                persistAndRecord(state, claim, errands.finish(claim), event)
+                persistAndRecord(state, claim, errands.finish(claim), event, handler.lease.getOrElse(lease), F.unit)
               }
             case Left(Left(_)) if inFlight.released.get() => F.unit
             case Left(Left(error))                        =>
               F.flatMap(F.monotonic) { ended =>
-                onFailure(state, claim, error, ended - started)
+                onFailure(state, handler, claim, error, ended - started)
               }
             case Right(LeaseResult.Late)                  =>
               notify(state, RunnerEvent.LeaseLost(claim.name, claim.id, claim.attempt, claim.maxAttempts))
@@ -305,16 +400,23 @@ final class Runner[F[*], E] private (
     try handler.invoke(claim)
     catch case NonFatal(error) => Left(Runner.undecodable(error))
 
-  private def persistAndRecord(state: RunnerState[F, E], claim: Claimed[E], result: => F[LeaseResult], event: RunnerEvent)(using
+  private def persistAndRecord(
+      state: RunnerState[F, E],
+      claim: Claimed[E],
+      result: => F[LeaseResult],
+      event: RunnerEvent,
+      leaseDuration: FiniteDuration,
+      afterAccepted: F[Unit]
+  )(using
       F: Effect[F]
   ): F[Unit] =
-    F.flatMap(keepLeaseWhile(claim, persistOutcome(result))) {
-      case LeaseResult.Accepted => notify(state, event)
+    F.flatMap(keepLeaseWhile(claim, persistOutcome(result), leaseDuration)) {
+      case LeaseResult.Accepted => F.flatMap(notify(state, event))(_ => afterAccepted)
       case _                    => notify(state, RunnerEvent.LeaseLost(claim.name, claim.id, claim.attempt, claim.maxAttempts))
     }
 
-  private def keepLeaseWhile(claim: Claimed[E], outcome: F[LeaseResult])(using F: Effect[F]): F[LeaseResult] =
-    F.map(F.race(outcome, keepLease(claim))) {
+  private def keepLeaseWhile(claim: Claimed[E], outcome: F[LeaseResult], leaseDuration: FiniteDuration)(using F: Effect[F]): F[LeaseResult] =
+    F.map(F.race(outcome, keepLease(claim, leaseDuration))) {
       case Left(result) => result
       case Right(_)     => LeaseResult.Late
     }
@@ -327,46 +429,67 @@ final class Runner[F[*], E] private (
       }
     loop
 
-  private def keepLease(claim: Claimed[E])(using F: Effect[F]): F[LeaseResult] =
-    val pause                                                                      = FiniteDuration(math.max(1L, lease.toMillis / 3), TimeUnit.MILLISECONDS)
+  private def keepLease(claim: Claimed[E], leaseDuration: FiniteDuration)(using F: Effect[F]): F[LeaseResult] =
+    val pause                                                                      = FiniteDuration(math.max(1L, leaseDuration.toMillis / 3), TimeUnit.MILLISECONDS)
     def loop(confirmedUntil: FiniteDuration, wait: FiniteDuration): F[LeaseResult] =
       F.flatMap(F.sleep(wait)) { _ =>
         F.flatMap(F.monotonic) { asked =>
           if asked >= confirmedUntil then F.pure(LeaseResult.Late)
           else
-            F.flatMap(F.race(F.attempt(F.suspend(errands.extend(claim, lease))), F.sleep(confirmedUntil - asked))) {
+            F.flatMap(F.race(F.attempt(F.suspend(errands.extend(claim, leaseDuration))), F.sleep(confirmedUntil - asked))) {
               case Left(Right(LeaseResult.Late)) => F.pure(LeaseResult.Late)
-              case Left(Right(_))                => loop(asked + lease, pause)
+              case Left(Right(_))                => loop(asked + leaseDuration, pause)
               case Left(Left(_))                 => loop(confirmedUntil, if writeRetryEvery < pause then writeRetryEvery else pause)
               case Right(_)                      => F.pure(LeaseResult.Late)
             }
         }
       }
-    F.flatMap(F.monotonic)(start => loop(start + lease, pause))
+    F.flatMap(F.monotonic)(start => loop(start + leaseDuration, pause))
 
-  private def onFailure(state: RunnerState[F, E], claim: Claimed[E], error: Throwable, duration: FiniteDuration)(using
+  private def onFailure(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], error: Throwable, duration: FiniteDuration)(using
       F: Effect[F]
   ): F[Unit] =
     error match
-      case permanent: Permanent =>
-        val message = Option(permanent.cause).flatMap(cause => Option(cause.getMessage)).getOrElse("permanent failure")
-        recordFailure(state, claim, Failure(FailureKind.Permanent, Runner.truncate(message)), None, duration)
-      case other                =>
-        val message = Option(other.getMessage).getOrElse(other.getClass.getName)
-        if claim.attempt >= claim.maxAttempts then recordFailure(state, claim, Failure(FailureKind.Handler, Runner.truncate(message)), None, duration)
+      case timedOut: HandlerTimedOut if timeoutAction == TimeoutAction.Dead =>
+        val message = Option(timedOut.getMessage).getOrElse("handler timed out")
+        recordFailure(state, handler, claim, Failure(FailureKind.Handler, Runner.truncate(message)), None, duration, timedOut.getClass.getName)
+      case permanent: Permanent                                             =>
+        val message    = Option(permanent.cause).flatMap(cause => Option(cause.getMessage)).getOrElse("permanent failure")
+        val errorClass = Option(permanent.cause).map(_.getClass.getName).getOrElse(permanent.getClass.getName)
+        recordFailure(state, handler, claim, Failure(FailureKind.Permanent, Runner.truncate(message)), None, duration, errorClass)
+      case other                                                            =>
+        val message    = Option(other.getMessage).getOrElse(other.getClass.getName)
+        val errorClass = other.getClass.getName
+        if claim.attempt >= claim.maxAttempts then
+          recordFailure(state, handler, claim, Failure(FailureKind.Handler, Runner.truncate(message)), None, duration, errorClass)
         else
           F.flatMap(F.randomDouble) { random =>
             val delay = claim.retry.backoff.delayFor(claim.attempt, random)
-            recordFailure(state, claim, Failure(FailureKind.Handler, Runner.truncate(message)), Some(delay), duration)
+            recordFailure(state, handler, claim, Failure(FailureKind.Handler, Runner.truncate(message)), Some(delay), duration, errorClass)
           }
 
-  private def recordFailure(state: RunnerState[F, E], claim: Claimed[E], failure: Failure, retryIn: Option[FiniteDuration], duration: FiniteDuration)(using
+  private def recordFailure(
+      state: RunnerState[F, E],
+      handler: Handler[F, E],
+      claim: Claimed[E],
+      failure: Failure,
+      retryIn: Option[FiniteDuration],
+      duration: FiniteDuration,
+      errorClass: String
+  )(using
       F: Effect[F]
   ): F[Unit] =
     val event: RunnerEvent = retryIn match
-      case Some(delay) => RunnerEvent.Retried(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, delay)
-      case None        => RunnerEvent.Dead(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, failure.kind)
-    persistAndRecord(state, claim, errands.fail(claim, failure, retryIn), event)
+      case Some(delay) => RunnerEvent.Retried(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, delay, errorClass)
+      case None        => RunnerEvent.Dead(claim.name, claim.id, claim.attempt, claim.maxAttempts, duration, failure.kind, errorClass)
+    val leaseDuration      = handler.lease.getOrElse(lease)
+    val afterAccepted      = if retryIn.isEmpty then callOnDead(state, handler, claim, failure) else F.unit
+    persistAndRecord(state, claim, errands.fail(claim, failure, retryIn), event, leaseDuration, afterAccepted)
+
+  private def callOnDead(state: RunnerState[F, E], handler: Handler[F, E], claim: Claimed[E], failure: Failure)(using F: Effect[F]): F[Unit] =
+    F.handleErrorWith(F.suspend(handler.onDead(claim, failure))) { error =>
+      notify(state, RunnerEvent.OnDeadFailed(claim.name, claim.id, error.getClass.getName))
+    }
 
   private def notify(state: RunnerState[F, E], event: RunnerEvent)(using F: Effect[F]): F[Unit] =
     F.foreach(state.observers) { observer =>
@@ -422,7 +545,15 @@ object Runner:
   private val LongestReturn = FiniteDuration(5, TimeUnit.SECONDS)
   private val LongestError  = 1000
 
+  val RunDueLimit: Int = 10000
+
   private def truncate(message: String): String = message.take(LongestError)
+
+  private def handlerSetting(value: FiniteDuration | Option[FiniteDuration], setting: String): Option[FiniteDuration] =
+    val chosen = value match
+      case duration: FiniteDuration         => Option.when(duration != Duration.Zero)(duration)
+      case explicit: Option[FiniteDuration] => explicit
+    chosen.map(HandlerOptions.checked(_, setting))
 
   private def undecodable(error: Throwable): Failure =
     Failure(FailureKind.Decode, truncate(Option(error.getMessage).getOrElse(error.getClass.getName)))

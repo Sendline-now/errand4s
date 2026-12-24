@@ -1,7 +1,7 @@
 import Dependencies.Versions
 import com.typesafe.tools.mima.plugin.MimaKeys.mimaPreviousArtifacts
 
-lazy val binaryCompatibleWith = Set.empty[String]
+lazy val binaryCompatibleWith = Set("0.2.0", "0.2.1", "0.3.0")
 
 lazy val requiredJdk = 25
 
@@ -44,7 +44,7 @@ lazy val commonSettings = olderJdkSettings ++ Seq(
   organizationHomepage   := Some(uri("https://oss.sendline.now/")),
   homepage               := Some(uri("https://oss.sendline.now/errand4s/")),
   description            := "Durable jobs and a transactional outbox for Scala 3 on MongoDB",
-  version                := "0.1.0",
+  version                := "0.4.0",
   versionScheme          := Some("semver-spec"),
   scalaVersion           := Versions.scala3,
   parallelExecution      := true,
@@ -164,7 +164,7 @@ lazy val mongo = project
   .in(file("mongo"))
   .settings(commonSettings)
   .settings(
-    name := "errand4s-mongo",
+    name := "errand4s-mongo4s",
     libraryDependencies ++= Seq(
       Dependencies.Mongo4s.core,
       Dependencies.Mongo4s.cats            % Test,
@@ -194,7 +194,7 @@ lazy val grafana = project
   .in(file("grafana"))
   .settings(commonSettings)
   .settings(
-    name := "errand4s-grafana",
+    name := "errand4s-metrics4s-grafana",
     libraryDependencies ++= Seq(
       Dependencies.Metrics4s.grafana,
       Dependencies.Metrics4s.testkit % Test,
@@ -263,12 +263,35 @@ lazy val benchmarks = project
   .settings(unpublished)
   .settings(
     name := "errand4s-benchmarks",
+    Jmh / dependencyClasspath += Attributed.blank((Compile / packageBin).value),
+    libraryDependencies ++= Seq(
+      Dependencies.Benchmarks.mongo4sMedeia,
+      Dependencies.Benchmarks.medeia,
+    ),
+  )
+  .dependsOn(core, mongo)
+
+lazy val clientBenchmarks = project
+  .in(file("benchmarks/client"))
+  .enablePlugins(JmhPlugin)
+  .settings(commonSettings)
+  .settings(unpublished)
+  .settings(
+    name := "errand4s-client-benchmarks",
+    Jmh / dependencyClasspath += Attributed.blank((Compile / packageBin).value),
     libraryDependencies ++= Seq(
       Dependencies.Cats.catsEffect3,
       Dependencies.Mongo4s.cats,
+      Dependencies.Mongo4s.zio,
+      Dependencies.Mongo4s.kyo,
+      Dependencies.Mongo4s.rapid,
+      Dependencies.Benchmarks.driverSync,
+      Dependencies.Benchmarks.jobrunr,
+      Dependencies.Benchmarks.jackson,
+      Dependencies.Benchmarks.jacksonTime,
     ),
   )
-  .dependsOn(core, mongo, cats, testkit)
+  .dependsOn(benchmarks, core, mongo, cats, zio, kyo, rapid, testkit)
 
 lazy val root = project
   .in(file("."))
@@ -277,4 +300,4 @@ lazy val root = project
   .settings(
     name := "errand4s",
   )
-  .aggregate(core, cats, zio, kyo, rapid, testkit, mongo, metrics4sIntegration, grafana, logging4sIntegration, examples, benchmarks)
+  .aggregate(core, cats, zio, kyo, rapid, testkit, mongo, metrics4sIntegration, grafana, logging4sIntegration, examples, benchmarks, clientBenchmarks)

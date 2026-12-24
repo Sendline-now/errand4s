@@ -43,7 +43,8 @@ nor an effect library.
 * **Schedules.** `Cron` in an explicitly required zone with a documented DST policy, and `Every(interval)` on
   elapsed time for frequent jobs. Missed runs are `Skip | Once | All`, with `Once` as default.
 * **Keys.** By default a key is unique only among pending runs, so an edit that arrives while the old run
-  executes still queues a fresh run. Strict pending-and-running scope is an explicit store setting.
+  executes still queues a fresh run. The strict pending-and-running scope is a store setting or a setting of one
+  errand. A caller-chosen id makes an enqueue idempotent: the same id is queued once.
 * **Operations.** List dead letters, retry one, cancel a run, inspect a run and read queue stats.
   `findByKey`, `pending`, `running`, `schedules`, `statsByKind` and `retryAllDead` cover the common operator questions.
 * **Small surfaces for the two sides.** `ErrandPosting[F, Tx]` exposes only posting/scheduling, while
@@ -62,9 +63,9 @@ Add a runtime module and the Mongo store. This example uses `cats-effect`:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"  % "0.1.0",
-  "now.sendline" %% "errand4s-mongo" % "0.1.0",
-  "now.sendline" %% "mongo4s-cats"   % "7.1.0", // the MongoDB client for the same runtime
+  "now.sendline" %% "errand4s-cats"    % "0.4.0",
+  "now.sendline" %% "errand4s-mongo4s" % "0.4.0",
+  "now.sendline" %% "mongo4s-cats"     % "7.1.0", // the MongoDB client for the same runtime
 )
 ```
 
@@ -143,7 +144,21 @@ errands.enqueueAuto(refreshFeed(feed), after = 1.hour, key = s"feed:${feed.id}")
 
 By default a second enqueue with the same errand name and key returns the existing pending run instead of adding
 another one. A running run does not block a fresh pending run, so edits arriving while the handler works are not
-lost. `KeyScope.PendingAndRunning` is the strict mode. More in [Keys](docs/keys.md).
+lost. `KeyScope.PendingAndRunning` is the strict mode. An id of your own, as in
+`errands.enqueueAuto(sendLetter(letter), id = RunId(s"letter:${letter.id}"))`, is queued once however often it is
+enqueued, and the answer tells the state of the existing run. More in [Keys](docs/keys.md).
+
+### Many at once
+
+```scala
+errands.enqueueAllAuto(letters.map(sendLetter(_)))
+errands.enqueueAllAuto(feeds.map(feed => refreshFeed(feed) -> EnqueueOptions.default.withKey(s"feed:${feed.id}")))
+```
+
+`enqueueAll` and `enqueueAllAuto` take a list and answer one `Enqueued` for each entry, in the same order. On MongoDB
+the entries without a key or an id are one `insertMany`, and the others one bulk write; keys and ids work as they do
+one at a time. Inside `client.withTransaction`, `enqueueAll` joins the transaction. More in
+[Keys](docs/keys.md#many-at-once).
 
 ### Retries and handlers
 
@@ -181,14 +196,15 @@ for
 yield (dead, stats)
 ```
 
-Dead runs have no TTL; done and cancelled runs expire after seven days. More in [Operations](docs/operations.md).
+Dead runs stay unless the store sets `deadRetention`; done and cancelled runs expire after seven days, or after the
+errand's `withRetention`. More in [Operations](docs/operations.md).
 
 ### Tests without a server
 
 `errand4s-testkit` has a real in-memory store, a manual clock and a shared conformance suite:
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.1.0" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.4.0" % Test
 
 val errands = InMemoryErrands[IO, Any](ManualClock())
 ```
@@ -218,6 +234,27 @@ runtime (needed for the client) and `errand4s.mongo.MongoInstances.given`. `erra
 `import errand4s.mongo.MongoInstances.given` supplies the bridges. The payload is stored as an opaque `BsonValue`;
 it is never indexed and never logged. More in [MongoDB](docs/mongodb.md#payload-codecs).
 
+## Benchmarks
+
+On MongoDB, a one-node replica set on the same machine, with a handler that does nothing. Lower is better:
+
+<!-- report:headline -->
+
+| On MongoDB | Plain driver | **errand4s** | JobRunr |
+| --- | ---: | ---: | ---: |
+| Enqueue one job | 1.09 ms | 1.57 ms | 1.74 ms |
+| Run 1,000 jobs, 8 slots | 474 ms | 782 ms | 948 ms |
+| From enqueue to the handler, median | — | 0.01 s | 2.57 s |
+
+<!-- /report -->
+
+errand4s starts a job sooner than JobRunr and runs 1,000 jobs faster, with one slot and with 8. Enqueueing one job
+costs the two about the same. JobRunr is ahead on a hundred jobs at once, 3.3 ms against 4.1 ms in one `enqueueAll`,
+and on a key that is already queued. Most of the time is the database.
+
+[BENCHMARKS.md](BENCHMARKS.md) has the other operations, the time from an enqueue to the handler, two errands in one
+Runner, the in-memory store, the codecs, the four runtimes and how to run it yourself.
+
 ## Documentation
 
 | Guide | What it covers |
@@ -244,22 +281,22 @@ Runnable applications are in [examples/](examples/src/main/scala/errand4s/exampl
 Published for `Scala 3.9` under `now.sendline`:
 
 ```scala
-"now.sendline" %% "errand4s-<module>" % "0.1.0"
+"now.sendline" %% "errand4s-<module>" % "0.4.0"
 ```
 
 | | Module | Notes |
 | --- | --- | --- |
 | core | `errand4s-core` | `Errand`, `Submission`, `Run`, `Backoff`, `Cron`/`Every`, `Missed`, `Errands`, `Runner`, `Effect`, `Codec`, `TxContext`; no Mongo and no effect library |
-| mongo | `errand4s-mongo` | `MongoErrands` and `MongoInstances`: documents, indexes, transactions, schedules, codec bridge |
+| mongo | `errand4s-mongo4s` | `MongoErrands` and `MongoInstances`: documents, indexes, transactions, schedules, codec bridge |
 | runtime | `errand4s-cats` | `cats-effect 3` |
 | | `errand4s-zio` | ZIO 2 |
 | | `errand4s-kyo` | kyo 1.0.0-RC7; needs JDK 25 |
 | | `errand4s-rapid` | rapid |
 | testkit | `errand4s-testkit` | `InMemoryErrands`, `ManualClock`, `InMemoryInstances`, `ConformanceSuite` |
 | integrations | `errand4s-metrics4s` | metric definitions, `ErrandMetrics`, scrape-time `ErrandGauges` |
-| | `errand4s-grafana` | `ErrandDashboard`, built from the same definitions |
+| | `errand4s-metrics4s-grafana` | `ErrandDashboard`, built from the same definitions |
 | | `errand4s-logging4s` | `ErrandLogging` over an existing logging4s logger |
-| dev | `it`, `examples`, `benchmarks` | integration tests on real MongoDB, runnable apps, JMH benchmark |
+| dev | `it`, `examples`, `benchmarks` | integration tests on real MongoDB, runnable apps, JMH benchmarks |
 
 ```mermaid
 flowchart LR
@@ -270,12 +307,12 @@ flowchart LR
         E["Errand[A] · Submission[A] · Run[A]"]
         R["Runner · Backoff · Cron/Every · Errands[F, Tx]"]
     end
-    mongo["errand4s-mongo<br/>MongoErrands[F, S]"] -->|given Codec, TxContext| core
+    mongo["errand4s-mongo4s<br/>MongoErrands[F, S]"] -->|"given Codec, TxContext"| core
     mongo --> mongo4s["mongo4s-core + driver"]
-    RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|given Effect[F]| core
-    RT -->|given mongo4s Effect, RsBridge| mongo
-    TK["errand4s-testkit"] -->|in-memory Errands| core
-    INT["metrics4s · grafana · logging4s"] -->|optional integrations| core
+    RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|"given Effect[F]"| core
+    RT -->|"given mongo4s Effect, RsBridge"| mongo
+    TK["errand4s-testkit"] -->|"in-memory Errands"| core
+    INT["metrics4s · grafana · logging4s"] -->|"optional integrations"| core
 ```
 
 **Scala.** Every module is built with the same Scala version, `3.9`, and is usable from newer compilers. `it`

@@ -66,16 +66,29 @@ final case class Retry(backoff: Backoff = Backoff.default, attempts: Int = 5):
 object Retry:
   val default: Retry = Retry()
 
-final case class Errand[A] private (name: String, retryPolicy: Retry):
+final case class Errand[A] private (name: String, retryPolicy: Retry, keyScope: Option[KeyScope], retention: Option[FiniteDuration]):
   def apply(payload: A): Submission[A] = Submission(this, payload)
 
   def retry(backoff: Backoff, attempts: Int): Errand[A] =
-    copy(retryPolicy = Retry(backoff, attempts))
+    copy(retryPolicy = Retry(backoff, attempts), keyScope = keyScope)
 
   def attempts: Int = retryPolicy.attempts
 
+  def withKeyScope(scope: KeyScope): Errand[A] = copy(keyScope = Some(scope))
+
+  def withoutKeyScopeOverride: Errand[A] = copy(keyScope = None)
+
+  def effectiveKeyScope(default: KeyScope): KeyScope = keyScope.getOrElse(default)
+
+  def withRetention(value: FiniteDuration): Errand[A] =
+    if value.toMillis < 0 then throw InvalidConfiguration("retention must not be negative")
+    copy(retention = Some(value))
+
 object Errand:
-  def apply[A](name: String): Errand[A] = new Errand[A](name, Retry.default)
+  def apply[A](name: String): Errand[A] =
+    if name.isEmpty then throw InvalidConfiguration("errand name must not be empty")
+    if name != name.trim then throw InvalidConfiguration("errand name must not have leading or trailing whitespace")
+    new Errand[A](name, Retry.default, None, None)
 
 final case class Submission[A](errand: Errand[A], payload: A)
 

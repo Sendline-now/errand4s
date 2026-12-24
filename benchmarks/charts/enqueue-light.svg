@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 268" width="480" height="268" role="img" font-family="'IBM Plex Sans', 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Enqueueing jobs on MongoDB</title>
+<desc>Time for a plain driver, errand4s and JobRunr. Shorter bars are better.</desc>
+<text x="0" y="26" font-size="15" font-weight="600" fill="#11151a">Enqueue one job</text>
+<text x="164" y="54" text-anchor="end" font-size="15" fill="#11151a">Plain driver</text>
+<path d="M176 40h140.5a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#8a96a3"/>
+<text x="328.5" y="54" font-size="15" fill="#11151a">1.09 ms</text>
+<text x="164" y="84" text-anchor="end" font-size="15" font-weight="600" fill="#11151a">errand4s</text>
+<path d="M176 70h205.2a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#576a1b"/>
+<text x="393.2" y="84" font-size="15" font-weight="600" fill="#11151a">1.57 ms</text>
+<text x="164" y="114" text-anchor="end" font-size="15" fill="#11151a">JobRunr</text>
+<path d="M176 100h228.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#8a96a3"/>
+<text x="416.0" y="114" font-size="15" fill="#11151a">1.74 ms</text>
+<path d="M176 36V122" stroke="#aab4bf"/>
+<text x="0" y="164" font-size="15" font-weight="600" fill="#11151a">Enqueue 100 jobs</text>
+<text x="164" y="192" text-anchor="end" font-size="15" fill="#11151a">Plain driver</text>
+<path d="M176 178h116.2a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#8a96a3"/>
+<text x="304.2" y="192" font-size="15" fill="#11151a">2.11 ms</text>
+<text x="164" y="222" text-anchor="end" font-size="15" font-weight="600" fill="#11151a">errand4s</text>
+<path d="M176 208h228.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#576a1b"/>
+<text x="416.0" y="222" font-size="15" font-weight="600" fill="#11151a">4.08 ms</text>
+<text x="164" y="252" text-anchor="end" font-size="15" fill="#11151a">JobRunr</text>
+<path d="M176 238h181.3a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4H176z" fill="#8a96a3"/>
+<text x="369.3" y="252" font-size="15" fill="#11151a">3.26 ms</text>
+<path d="M176 174V260" stroke="#aab4bf"/>
+</svg>

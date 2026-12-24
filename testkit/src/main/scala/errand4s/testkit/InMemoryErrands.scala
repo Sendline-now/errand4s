@@ -25,6 +25,8 @@ private[testkit] final case class RunRecord[E](
     lastError: Option[Failure],
     finishedAt: Option[Instant],
     expiresAt: Option[Instant],
+    retention: FiniteDuration,
+    strict: Boolean = false,
 ):
   def claimed(worker: String, lease: FiniteDuration, started: Instant): RunRecord[E] =
     copy(
@@ -43,6 +45,7 @@ private[testkit] final case class ScheduleRecord[E](
     rule: ScheduleRule,
     missed: Missed,
     retry: Retry,
+    retention: Option[FiniteDuration],
     nextAt: Instant,
     pendingWindow: Option[ScheduleWindow],
 )
@@ -60,8 +63,13 @@ final class InMemoryErrands[F[*], E](
     val clock: ManualClock = ManualClock(),
     val keyScope: KeyScope = KeyScope.Pending,
     val retention: FiniteDuration = InMemoryErrands.DefaultRetention,
+    val deadRetention: Option[FiniteDuration] = None,
+    val dropPayloadOnFinish: Boolean = false,
 ) extends Errands[F, InMemoryTx[E]]:
   type Encoded = E
+
+  if retention.toMillis < 0 then throw InvalidConfiguration("retention must not be negative")
+  if deadRetention.exists(_.toMillis < 0) then throw InvalidConfiguration("deadRetention must not be negative")
 
   private val global = new StoreState[E](clock, Map.empty, Map.empty)
 
@@ -71,15 +79,15 @@ final class InMemoryErrands[F[*], E](
 
   private def normalized(key: String | Option[String]): Option[String] = Keys.normalize(key)
 
-  private def activeForKey(state: StoreState[E], name: String, key: String, exclude: Option[RunId] = None): Option[RunRecord[E]] =
+  private def activeForKey(state: StoreState[E], name: String, key: String, exclude: Option[RunId] = None, strict: Boolean = false): Option[RunRecord[E]] =
     state.runs.values.find { run =>
       run.name == name && run.key.contains(key) && !exclude.contains(run.id) && (run.state match
         case RunState.Pending => true
-        case RunState.Running => keyScope == KeyScope.PendingAndRunning
+        case RunState.Running => strict
         case _                => false)
     }
 
-  def enqueue[A](submission: Submission[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "")(using
+  def enqueue[A](submission: Submission[A], after: FiniteDuration = Duration.Zero, key: String | Option[String] = "", id: Option[RunId] = None)(using
       F: Effect[F],
       codec: Codec[A, E],
       tx: TxContext[InMemoryTx[E]],
@@ -95,33 +103,38 @@ final class InMemoryErrands[F[*], E](
           F.delay {
             state.lock.lock()
             try
-              val now       = clock.now
-              val duplicate = keyValue.flatMap(value => activeForKey(state, submission.errand.name, value))
-              val enqueued  = duplicate match
-                case Some(existing) => Enqueued.AlreadyQueued(existing.id)
+              val now      = clock.now
+              val strict   = submission.errand.effectiveKeyScope(keyScope) == KeyScope.PendingAndRunning
+              val enqueued = id.flatMap(state.runs.get) match
+                case Some(existing) => Enqueued.AlreadyQueued(existing.id, existing.state)
                 case None           =>
-                  val id  = RunIds.newId()
-                  val run = RunRecord[E](
-                    id = id,
-                    name = submission.errand.name,
-                    payload = encoded,
-                    state = RunState.Pending,
-                    runAt = now.plusNanos(after.toNanos),
-                    createdAt = now,
-                    attempts = 0,
-                    maxAttempts = submission.errand.retryPolicy.attempts,
-                    retry = submission.errand.retryPolicy,
-                    leaseToken = 0L,
-                    owner = None,
-                    leaseUntil = None,
-                    startedAt = None,
-                    key = keyValue,
-                    lastError = None,
-                    finishedAt = None,
-                    expiresAt = None,
-                  )
-                  state.runs = state.runs.updated(id, run)
-                  Enqueued.Queued(id)
+                  keyValue.flatMap(value => activeForKey(state, submission.errand.name, value, strict = strict)) match
+                    case Some(existing) => Enqueued.AlreadyQueued(existing.id, existing.state)
+                    case None           =>
+                      val newId = id.getOrElse(RunIds.newId())
+                      val run   = RunRecord[E](
+                        id = newId,
+                        name = submission.errand.name,
+                        payload = encoded,
+                        state = RunState.Pending,
+                        runAt = now.plusNanos(after.toNanos),
+                        createdAt = now,
+                        attempts = 0,
+                        maxAttempts = submission.errand.retryPolicy.attempts,
+                        retry = submission.errand.retryPolicy,
+                        leaseToken = 0L,
+                        strict = strict && keyValue.nonEmpty,
+                        owner = None,
+                        leaseUntil = None,
+                        startedAt = None,
+                        key = keyValue,
+                        lastError = None,
+                        finishedAt = None,
+                        expiresAt = None,
+                        retention = submission.errand.retention.getOrElse(retention),
+                      )
+                      state.runs = state.runs.updated(newId, run)
+                      Enqueued.Queued(newId)
               LocalWakeup.signal(this)
               enqueued
             finally state.lock.unlock()
@@ -153,6 +166,7 @@ final class InMemoryErrands[F[*], E](
                 rule = rule,
                 missed = missed,
                 retry = submission.errand.retryPolicy,
+                retention = submission.errand.retention,
                 nextAt = nextAt,
                 pendingWindow = if keepCursor then existing.get.pendingWindow else None,
               )
@@ -206,6 +220,7 @@ final class InMemoryErrands[F[*], E](
                     lastError = None,
                     finishedAt = None,
                     expiresAt = None,
+                    retention = record.retention.getOrElse(retention),
                   )
                   global.runs = global.runs.updated(occurrenceId, run)
               }
@@ -292,7 +307,8 @@ final class InMemoryErrands[F[*], E](
         run.copy(
           state = RunState.Done,
           finishedAt = Some(now),
-          expiresAt = Some(now.plusNanos(retention.toNanos)),
+          expiresAt = Some(now.plusNanos(run.retention.toNanos)),
+          payload = if dropPayloadOnFinish then null.asInstanceOf[E] else run.payload,
           owner = None,
           leaseUntil = None,
         ),
@@ -324,7 +340,7 @@ final class InMemoryErrands[F[*], E](
             run.copy(
               state = RunState.Dead,
               finishedAt = Some(now),
-              expiresAt = None,
+              expiresAt = deadRetention.map(duration => now.plusNanos(duration.toNanos)),
               owner = None,
               leaseUntil = None,
               lastError = Some(failure),
@@ -356,7 +372,7 @@ final class InMemoryErrands[F[*], E](
     run.copy(
       state = RunState.Cancelled,
       finishedAt = Some(now),
-      expiresAt = Some(now.plusNanos(retention.toNanos)),
+      expiresAt = Some(now.plusNanos(run.retention.toNanos)),
       owner = None,
       leaseUntil = None,
       lastError = Some(Failure(FailureKind.Cancelled, "superseded by a newer pending run for the same key")),
@@ -388,6 +404,7 @@ final class InMemoryErrands[F[*], E](
               run.copy(
                 state = RunState.Dead,
                 finishedAt = Some(now),
+                expiresAt = deadRetention.map(duration => now.plusNanos(duration.toNanos)),
                 owner = None,
                 leaseUntil = None,
                 lastError = Some(Failure(FailureKind.Abandoned, "lease expired after the last attempt")),
@@ -425,7 +442,7 @@ final class InMemoryErrands[F[*], E](
           case None                                    => Change.NotFound
           case Some(run) if run.state != RunState.Dead => Change.WrongState
           case Some(run)                               =>
-            run.key.flatMap(key => activeForKey(global, run.name, key, exclude = Some(run.id))) match
+            run.key.flatMap(key => activeForKey(global, run.name, key, exclude = Some(run.id), strict = run.strict)) match
               case Some(_) => Change.KeyConflict
               case None    =>
                 global.runs = global.runs.updated(
@@ -458,7 +475,7 @@ final class InMemoryErrands[F[*], E](
               run.copy(
                 state = RunState.Cancelled,
                 finishedAt = Some(now),
-                expiresAt = Some(now.plusNanos(retention.toNanos)),
+                expiresAt = Some(now.plusNanos(run.retention.toNanos)),
                 owner = None,
                 leaseUntil = None,
               ),
@@ -492,6 +509,7 @@ final class InMemoryErrands[F[*], E](
       owner = run.owner,
       leaseUntil = run.leaseUntil,
       startedAt = run.startedAt,
+      expiresAt = run.expiresAt,
     )
 
   def stats(using F: Effect[F]): F[QueueStats] =
@@ -578,7 +596,7 @@ final class InMemoryErrands[F[*], E](
             dead = values.count(_.state == RunState.Dead).toLong,
             oldestReadyAge = oldest.map(instant => FiniteDuration(math.max(0L, now.toEpochMilli - instant.toEpochMilli), TimeUnit.MILLISECONDS)),
           )
-        }
+        }.filter { case (_, stats) => stats.ready + stats.running + stats.dead > 0 }
       finally global.lock.unlock()
     }
 
@@ -624,4 +642,6 @@ object InMemoryErrands:
       clock: ManualClock = ManualClock(),
       keyScope: KeyScope = KeyScope.Pending,
       retention: FiniteDuration = DefaultRetention,
-  ): InMemoryErrands[F, E] = new InMemoryErrands[F, E](clock, keyScope, retention)
+      deadRetention: Option[FiniteDuration] = None,
+      dropPayloadOnFinish: Boolean = false,
+  ): InMemoryErrands[F, E] = new InMemoryErrands[F, E](clock, keyScope, retention, deadRetention, dropPayloadOnFinish)
