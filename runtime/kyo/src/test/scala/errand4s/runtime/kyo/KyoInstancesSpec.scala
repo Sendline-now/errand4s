@@ -1,5 +1,7 @@
 package errand4s.runtime.kyo
 
+import java.util.concurrent.atomic.AtomicInteger
+
 import scala.concurrent.duration.*
 
 import kyo.{AllowUnsafe, Duration, KyoApp, Sync}
@@ -40,6 +42,25 @@ final class KyoInstancesSpec extends AnyWordSpec, Matchers:
       val result               = Sync.Unsafe.evalOrThrow(KyoApp.runAndBlock(Duration.fromScala(5.seconds))(program))
       result should startWith("done-42-")
       result should endWith("(fast)")
+    }
+
+    "return from cancel wherever it lands, also before the fiber has begun" in {
+      val F                            = summon[Effect[KIO]]
+      val opened                       = AtomicInteger(0)
+      val closed                       = AtomicInteger(0)
+      val used: KIO[Unit]              =
+        F.bracketCase(F.delay(opened.incrementAndGet()))(_ => F.sleep(1.minute))((_, _) => F.delay(closed.incrementAndGet(): Unit))
+      def cancelOne(n: Int): KIO[Unit] =
+        F.flatMap(F.start(used)) { fiber =>
+          val pause = n % 3 match
+            case 0 => F.sleep(1.milli)
+            case 1 => F.delay(Thread.`yield`())
+            case _ => F.unit
+          F.flatMap(pause)(_ => fiber.cancel)
+        }
+      Sync.Unsafe.evalOrThrow(KyoApp.runAndBlock(Duration.fromScala(30.seconds))(F.foreach((1 to 2000).toList)(cancelOne)))
+      opened.get should be > 0
+      closed.get shouldBe opened.get
     }
 
     "await graceful shutdown and return the in-flight task at the deadline" in {

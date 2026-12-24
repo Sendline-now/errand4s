@@ -1,7 +1,7 @@
 package errand4s.runtime.kyo
 
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.{CancellationException, CompletableFuture}
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -34,15 +34,25 @@ trait KyoEffectInstance:
 
     override def start[A](fa: KIO[A]): KIO[Fiber[KIO, A]] =
       Sync.defer {
+        val claimed   = AtomicBoolean(false)
         val completed = new CompletableFuture[Unit]()
-        val wrapped   = guaranteeCase(fa) { _ =>
+        val body      = suspend {
+          if claimed.compareAndSet(false, true)
+          then fa
+          else raiseError(CancellationException("the fiber was canceled before it began"))
+        }
+        val wrapped   = guaranteeCase(body) { _ =>
           delay(completed.complete(()): Unit)
         }
         Fiber.initUnscoped[Throwable, A, Any, Any](wrapped).map { fiber =>
           new Fiber[KIO, A]:
             def join: KIO[A]      = fiber.get
             def cancel: KIO[Unit] =
-              fiber.interruptAwait.flatMap(_ => Async.fromCompletableFuture(completed).map(_ => ()))
+              fiber.interruptAwait.flatMap { _ =>
+                if claimed.compareAndSet(false, true)
+                then unit
+                else Async.fromCompletableFuture(completed).map(_ => ())
+              }
         }
       }
 
