@@ -15,7 +15,7 @@ Notable changes per release. Binary compatibility rules and upgrade notes are in
 
 ### Dependencies
 
-- mongo4s 7.2.1, logging4s 7.2.1 and metrics4s 2.1.2.
+- mongo4s 7.2.1, logging4s 7.2.1, metrics4s 2.1.2 and cats-effect 3.7.2. The build uses sbt 2.1.4.
 
 ## 0.4.0
 
