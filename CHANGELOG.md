@@ -12,6 +12,10 @@ Notable changes per release. Binary compatibility rules and upgrade notes are in
 - `errand4s-kyo`: `Fiber.cancel` returns when the fiber is canceled before it has begun. It used to wait forever for a
   finalizer that such a fiber never registers, so a job canceled at the moment its handler started could leave a
   waiting fiber behind.
+- A Runner whose `shutdownGrace` ends while it is starting a claimed run no longer starts the handler. The handler
+  used to begin after the Runner had stopped, where nothing canceled it, and its run could stay in the running state.
+  It took a grace of zero, or one that ended at that very moment. The run now goes back to the queue before `run` or
+  `runDue` ends, within the five seconds a stop waits for the database.
 
 ### Dependencies
 

@@ -297,17 +297,20 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
     "cancel the handlers that runDue started and return their runs when runDue is cancelled" in {
       val store     = InMemoryErrands[IO, Any](ManualClock())
       val job       = Errand[String]("stuck")
+      val begun     = new AtomicInteger(0)
       val cancelled = new AtomicInteger(0)
-      val runner    = Runner(store).handle(job)(_ => IO.never.onCancel(IO(cancelled.incrementAndGet()).void)).shutdownGrace(Duration.Zero)
+      val stuck     = IO.uncancelable(poll => IO(begun.incrementAndGet()) *> poll(IO.never[Unit]).onCancel(IO(cancelled.incrementAndGet()).void))
+      val runner    = Runner(store).handle(job)(_ => stuck).shutdownGrace(Duration.Zero)
       for
         queued  <- store.enqueueAuto(job("x"))
         fiber   <- runner.runDue.start
-        running <- waitUntil(store.inspect(queued.id).map(_.exists(_.state == RunState.Running)), attempts = 200)
+        running <- waitUntil(IO(begun.get() == 1), attempts = 200)
         _       <- fiber.cancel
         state   <- store.inspect(queued.id)
+        stopped <- waitUntil(IO(cancelled.get() == 1), attempts = 200)
       yield
         running shouldBe true
-        cancelled.get() shouldBe 1
+        stopped shouldBe true
         state.map(run => run.state -> run.attempts) shouldBe Some(RunState.Pending -> 0)
     }
 
