@@ -10,7 +10,7 @@ object Dependencies {
     val metrics4s = "2.1.2"
     val logging4s = "7.2.1"
 
-    val catsEffect3       = "3.7.1"
+    val catsEffect3       = "3.7.2"
     val catsEffectTesting = "1.8.0"
 
     val zio = "2.1.28"
