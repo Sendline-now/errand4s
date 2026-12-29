@@ -253,6 +253,43 @@ abstract class RunnerBehaviour[F[*]](name: String)(using F: Effect[F]) extends A
       left.map(run => (run.state, run.attempts)) shouldBe Some((RunState.Pending, 0))
     }
 
+    "start no handler once the grace is over, and give back the runs it had just taken" in {
+      val store    = InMemoryErrands[F, Any](ManualClock())
+      val events   = Events()
+      val begun    = AtomicInteger(0)
+      val claiming = AtomicBoolean(false)
+      val go       = AtomicBoolean(false)
+      val job      = Errand[String]("late")
+      val runner   = Runner(hooked(store))
+        .handle(job, concurrent = 2)(_ => F.flatMap(F.delay(begun.incrementAndGet(): Unit))(_ => F.sleep(1.minute)))
+        .pollEvery(10.millis)
+        .shutdownGrace(Duration.Zero)
+        .onEvent {
+          case claimed: RunnerEvent.Claimed =>
+            F.flatMap(events.record(claimed))(_ => F.flatMap(F.delay(claiming.set(true)))(_ => F.void(waitFor(F.delay(go.get)))))
+          case other                        => events.record(other)
+        }
+
+      val (reached, left) = run {
+        for
+          _        <- F.foreach(List("x", "y"))(payload => F.void(store.enqueueAuto(job(payload))))
+          fiber    <- F.start(runner.run)
+          reached  <- waitFor(F.delay(claiming.get))
+          stopping <- F.start(fiber.cancel)
+          _        <- F.sleep(300.millis)
+          _        <- F.delay(go.set(true))
+          _        <- stopping.join
+          left     <- store.stats
+          _        <- F.sleep(100.millis)
+        yield (reached, left)
+      }
+
+      reached shouldBe true
+      begun.get shouldBe 0
+      (left.running, left.ready) shouldBe (0L, 2L)
+      events.names.sorted shouldBe List("Claimed", "Returned")
+    }
+
     "stop when it is told to, even if it never has a reason to sleep" in {
       val store                                          = InMemoryErrands[F, Any](ManualClock())
       val polls                                          = AtomicInteger(0)

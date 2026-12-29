@@ -186,7 +186,7 @@ free, but concurrent handlers, retries with different backoffs and other copies 
 3. at the deadline cancels the handlers that are left and returns all their runs to the queue at once, with their
    attempts (`attempts - 1`, floor zero). It does not wait for a handler that ignores cancellation, and waits at most
    five seconds for the database;
-4. returns in the same way the runs that were being claimed when the stop came.
+4. returns in the same way the runs that were being claimed when the stop came. No handler starts after the deadline.
 
 A handler that ignores cancellation may still be alive when another copy picks up the returned run; its eventual
 `finish` is `Late` because `returnNow` moved the state and the next claim has a new token. This is the same
