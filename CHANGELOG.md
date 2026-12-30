@@ -19,6 +19,8 @@ Binary compatible with `1.0.0`.
 
 - The loops of the Runner and `enqueueAll` use constant stack on every runtime.
 - `bridge4s` `1.0.1` and `mongo4s` `8.0.1`.
+- The schedule check of `ConformanceSuite` waits for a schedule of `10 * lease`, so a slow server does not fail it. The suite takes
+  about a second longer.
 
 ## 1.0.0
 
