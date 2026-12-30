@@ -98,6 +98,7 @@ says here how to migrate. How your own payloads may change is in [MongoDB](docs/
 | --- | --- |
 | `errand4s-kyo` | JDK 25, because kyo publishes Java 25 class files |
 | `errand4s-rapid` | JDK 17. JDK 21 or newer is better: rapid then runs on virtual threads, and before that every handler that waits holds a thread of a small pool |
+| `errand4s-ox` | JDK 21, because ox runs on virtual threads |
 | everything else | JDK 17 |
 
 CI runs the tests on JDK 17, 21 and 25. Building the repository needs JDK 25.

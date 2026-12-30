@@ -158,7 +158,7 @@ reclaimed it. A new claim increments the token; from that moment the old worker'
 
 `race(attempt(handler), keeper)` cancels the loser. If the keeper returns `Late`, the handler is cancelled where
 the runtime supports prompt cancellation; the database protection does not depend on that. A handler busy on a CPU
-may keep running for a while (rapid interrupts a thread that has to notice), but its old token cannot overwrite the
+may keep running for a while (rapid and ox interrupt a thread that has to notice), but its old token cannot overwrite the
 new owner's outcome.
 
 A handler that finished its work just before the lease expired but before any reclaim still returns normally and

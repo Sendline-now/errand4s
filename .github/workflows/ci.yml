@@ -66,7 +66,7 @@ jobs:
             modules: "core testkit cats zio rapid mongo metrics4sIntegration grafana logging4sIntegration"
           - java: "21"
             probe: rapid
-            modules: "rapid"
+            modules: "rapid ox"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

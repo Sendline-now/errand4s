@@ -82,4 +82,16 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
         .sync()
       result shouldBe List("done=true", "state=done")
     }
+
+    "run through a Runner in an ox scope on a real server" in {
+      import ox.supervised
+      import mongo4s.ox.{Direct, DirectFlow, MongoClientResource}
+      import mongo4s.ox.OxInstances.given
+
+      val result = supervised {
+        val client = MongoClientResource.fromConnectionString(mongoUrl)
+        MongoRuntimeScenario.run[Direct, DirectFlow](client, "ox")
+      }
+      result shouldBe List("done=true", "state=done")
+    }
   }

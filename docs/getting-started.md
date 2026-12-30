@@ -11,13 +11,13 @@ The Mongo store, and the mongo4s client for your runtime:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-mongo4s" % "1.0.0",
-  "now.sendline" %% "mongo4s-cats"     % "8.0.0", // or mongo4s-zio, mongo4s-kyo, mongo4s-rapid
-  "now.sendline" %% "errand4s-testkit" % "1.0.0" % Test, // optional: the in-memory store
+  "now.sendline" %% "errand4s-mongo4s" % "1.1.0",
+  "now.sendline" %% "mongo4s-cats"     % "8.0.1", // or mongo4s-zio, mongo4s-kyo, mongo4s-rapid, mongo4s-ox
+  "now.sendline" %% "errand4s-testkit" % "1.1.0" % Test, // optional: the in-memory store
 )
 ```
 
-An application without MongoDB takes the runtime from `errand4s-cats`, `-zio`, `-kyo` or `-rapid` instead. The
+An application without MongoDB takes the runtime from `errand4s-cats`, `-zio`, `-kyo`, `-rapid` or `-ox` instead. The
 [module table](../README.md#modules) lists every artifact.
 
 Requirements: Scala 3.9 or newer, JDK 17 or newer (JDK 25 for `errand4s-kyo`) and MongoDB **6.0+** for the
@@ -109,7 +109,7 @@ wire codec, so do not import two bridges that both apply to it. See [MongoDB](mo
 | --- | --- |
 | `errand4s` | `Errand`, `Submission`, `Run`, `Retry`, `Backoff`, `Cron`, `Every`, `Missed`, `ErrandPosting` (write side), `ErrandExecution` (worker/operator side), `Errands` (both), `Runner`, `Effect`, `Fiber`, `Codec`, `TxContext`, `RunId`/`ScheduleId`/`WorkerId`, `RunState` |
 | `errand4s.mongo` | `MongoErrands`, `MongoInstances`, `UnsupportedMongoVersion`, `TransactionsUnavailable`, `IndexConflict` |
-| `errand4s.runtime.cats`, `errand4s.runtime.zio`, `errand4s.runtime.kyo`, `errand4s.runtime.rapid` | runtime `Effect` instances |
+| `errand4s.runtime.cats`, `errand4s.runtime.zio`, `errand4s.runtime.kyo`, `errand4s.runtime.rapid`, `errand4s.runtime.ox` | runtime `Effect` instances |
 | `errand4s.testkit` | `InMemoryErrands`, `InMemoryTx`, `ManualClock`, `InMemoryInstances`, `ConformanceSuite` |
 | `errand4s.metrics` | `ErrandMetricDefinitions`, `ErrandMetrics`, `ErrandGauges` |
 | `errand4s.grafana` | `ErrandDashboard` |
@@ -117,7 +117,7 @@ wire codec, so do not import two bridges that both apply to it. See [MongoDB](mo
 
 ## Other runtimes
 
-The same store and Runner work on ZIO, Kyo and rapid; only the imports and the way to acquire the client change. See
+The same store and Runner work on ZIO, Kyo, rapid and ox; only the imports and the way to acquire the client change. See
 [Runtimes](runtimes.md).
 
 To test without a server, `errand4s-testkit` has a real in-memory store. See [Testing](testing.md).

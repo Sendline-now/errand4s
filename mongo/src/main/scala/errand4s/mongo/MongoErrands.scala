@@ -128,12 +128,12 @@ final class MongoErrands[F[*], S[*]] private (
                 val known    = queued ++ matched.zip(found).collect { case (index, Some(enqueued)) => index -> enqueued }
                 val rest     = plans.indices.filterNot(known.contains).toList
 
-                def one(remaining: List[Int], done: Map[Int, Enqueued]): F[Map[Int, Enqueued]] =
-                  remaining match
-                    case Nil           => F.pure(done)
-                    case index :: tail => F.flatMap(enqueue(items(index)._1, items(index)._2))(enqueued => one(tail, done.updated(index, enqueued)))
+                val all = F.tailRecM((rest, known)) {
+                  case (Nil, done)           => F.pure(Right(done))
+                  case (index :: tail, done) => F.map(enqueue(items(index)._1, items(index)._2))(enqueued => Left((tail, done.updated(index, enqueued))))
+                }
 
-                F.map(one(rest, known))(all => plans.indices.toList.map(all))
+                F.map(all)(done => plans.indices.toList.map(done))
               }
             }
           }) { enqueued =>

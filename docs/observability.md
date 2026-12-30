@@ -6,9 +6,9 @@ The two integrations are separate modules; neither is needed by core or the Mong
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-metrics4s"         % "1.0.0",
-  "now.sendline" %% "errand4s-metrics4s-grafana" % "1.0.0",
-  "now.sendline" %% "errand4s-logging4s"         % "1.0.0",
+  "now.sendline" %% "errand4s-metrics4s"         % "1.1.0",
+  "now.sendline" %% "errand4s-metrics4s-grafana" % "1.1.0",
+  "now.sendline" %% "errand4s-logging4s"         % "1.1.0",
 )
 ```
 

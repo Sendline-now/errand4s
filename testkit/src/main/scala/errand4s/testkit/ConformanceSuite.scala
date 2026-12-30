@@ -432,12 +432,13 @@ final class ConformanceSuite[F[*], Tx, A](
       yield ()
 
   private def scheduleLifecycle(prefix: String): F[Unit] =
-    val name = s"$prefix-schedule"
-    val id   = s"$prefix-schedule-id"
+    val name  = s"$prefix-schedule"
+    val id    = s"$prefix-schedule-id"
+    val every = lease * 10
     for
-      scheduled <- errands.schedule(errand(name)(payload), Every(lease), Missed.Once, Some(ScheduleId(id)))(using F, codec, tx)
+      scheduled <- errands.schedule(errand(name)(payload), Every(every), Missed.Once, Some(ScheduleId(id)))(using F, codec, tx)
       _          = ensure(scheduled == ScheduleId(id), s"the schedule id was $scheduled")
-      _         <- advance(lease + 50.millis)
+      _         <- advance(every + 50.millis)
       advanced  <- errands.advanceSchedules(Set(name), 1.minute)
       _          = ensure(advanced >= 1, s"advanceSchedules processed $advanced definitions")
       idle      <- errands.advanceSchedules(Set(name), 1.minute)

@@ -7,8 +7,8 @@
 
 # errand4s
 
-Durable jobs and a transactional outbox for `Scala 3` on `MongoDB`. It works with `cats-effect`, `ZIO`, `Kyo` or
-`rapid`, and the payload type and the handler type are checked by the compiler.
+Durable jobs and a transactional outbox for `Scala 3` on `MongoDB`. It works with `cats-effect`, `ZIO`, `Kyo`,
+`rapid` or `ox`, and the payload type and the handler type are checked by the compiler.
 
 [![CI](https://github.com/sendline-now/errand4s/actions/workflows/ci.yml/badge.svg)](https://github.com/sendline-now/errand4s/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/now.sendline/errand4s-core_3?color=blue)](https://central.sonatype.com/search?q=errand4s)
@@ -31,8 +31,8 @@ nor an effect library.
   collection and no second write.
 * **Typed payloads and handlers.** `Errand[Letter]("send-letter")` called with a `Letter` produces a
   `Submission[Letter]`; the handler receives `Run[Letter]`. A mismatch does not compile.
-* **Four runtimes, one API.** `cats-effect`, `ZIO`, `Kyo` and `rapid`. You get your runtime's own effect and
-  resource types, and the errand calls are the same on all four.
+* **Five runtimes, one API.** `cats-effect`, `ZIO`, `Kyo`, `rapid` and `ox`. You get your runtime's own effect and
+  resource types, and the errand calls are the same on all five.
 * **Leases with fencing tokens.** The lease lives in the job document, time is the MongoDB server's clock, the
   Runner renews the lease while the handler runs and a new claim increments a token. A late finisher is rejected
   after a reclaim; a lone finisher is still accepted after expiry if nobody reclaimed it.
@@ -63,8 +63,8 @@ Add the Mongo store and the MongoDB client of your runtime. This example uses `c
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-mongo4s" % "1.0.0",
-  "now.sendline" %% "mongo4s-cats"     % "8.0.0", // the MongoDB client for the same runtime
+  "now.sendline" %% "errand4s-mongo4s" % "1.1.0",
+  "now.sendline" %% "mongo4s-cats"     % "8.0.1", // the MongoDB client for the same runtime
 )
 ```
 
@@ -202,7 +202,7 @@ errand's `withRetention`. More in [Operations](docs/operations.md).
 `errand4s-testkit` has a real in-memory store, a manual clock and a shared conformance suite:
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "1.0.0" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "1.1.0" % Test
 
 val errands = InMemoryErrands[IO, Any](ManualClock())
 ```
@@ -217,6 +217,7 @@ val errands = InMemoryErrands[IO, Any](ManualClock())
 | `errand4s-zio` | `zio.Task` | `errand4s.runtime.zio.ZioInstances.given` |
 | `errand4s-kyo` | `A < (Async & Abort[Throwable])` | `errand4s.runtime.kyo.KyoInstances.given` |
 | `errand4s-rapid` | `rapid.Task` | `errand4s.runtime.rapid.RapidInstances.given` |
+| `errand4s-ox` | `Direct[A]`, which is `Ox ?=> A` | `errand4s.runtime.ox.OxInstances.given` |
 
 A Mongo application does not need these modules: the instances of mongo4s for the same runtime, such as
 `mongo4s.cats.CatsInstances.given`, serve both libraries. To change runtime, swap the module and the import. See
@@ -268,7 +269,7 @@ Runner, the in-memory store, the codecs, the four runtimes and how to run it you
 | [Operations](docs/operations.md) | dead letters, retry, cancel, inspect, stats |
 | [MongoDB](docs/mongodb.md) | documents, indexes, atomic operations, server time and `$literal`, measured plans, versions |
 | [Testing](docs/testing.md) | `InMemoryErrands`, `ManualClock`, real-codec mode, `ConformanceSuite`, integration tests |
-| [Runtimes](docs/runtimes.md) | the four backends, the two effect imports, writing a runtime |
+| [Runtimes](docs/runtimes.md) | the five runtimes, the two effect imports, writing a runtime |
 | [Observability](docs/observability.md) | metrics, the Grafana dashboard, logging without payloads |
 | [Errors](docs/errors.md) | `Late`, `Change`, `Permanent`, `CodecException`, Mongo store errors |
 
@@ -281,7 +282,7 @@ Runnable applications are in [examples/](examples/src/main/scala/errand4s/exampl
 Published for `Scala 3.9` under `now.sendline`:
 
 ```scala
-"now.sendline" %% "errand4s-<module>" % "1.0.0"
+"now.sendline" %% "errand4s-<module>" % "1.1.0"
 ```
 
 | | Module | Notes |
@@ -292,6 +293,7 @@ Published for `Scala 3.9` under `now.sendline`:
 | | `errand4s-zio` | ZIO 2 |
 | | `errand4s-kyo` | kyo 1.0.0-RC7; needs JDK 25 |
 | | `errand4s-rapid` | rapid |
+| | `errand4s-ox` | ox; needs JDK 21 |
 | testkit | `errand4s-testkit` | `InMemoryErrands`, `ManualClock`, `InMemoryInstances`, `ConformanceSuite` |
 | integrations | `errand4s-metrics4s` | metric definitions, `ErrandMetrics`, scrape-time `ErrandGauges` |
 | | `errand4s-metrics4s-grafana` | `ErrandDashboard`, built from the same definitions |
@@ -309,7 +311,7 @@ flowchart LR
     end
     mongo["errand4s-mongo4s<br/>MongoErrands[F, S]"] -->|"given Codec, TxContext"| core
     mongo --> mongo4s["mongo4s-core + driver"]
-    RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|"given Effect[F]"| core
+    RT["runtime<br/>cats-effect · ZIO · Kyo · rapid · ox"] -->|"given Effect[F]"| core
     TK["errand4s-testkit"] -->|"in-memory Errands"| core
     INT["metrics4s · grafana · logging4s"] -->|"optional integrations"| core
 ```
@@ -317,8 +319,8 @@ flowchart LR
 **Scala.** Every module is built with the same Scala version, `3.9`, and is usable from newer compilers. `it`
 compiles on the next Scala version against the library built by 3.9.
 
-**Java.** Published class files target Java 17. `errand4s-kyo` needs JDK 25, because kyo ships Java 25 class files, and
-`errand4s-rapid` is better off on JDK 21 or newer, where rapid runs on virtual threads. Building the project needs JDK 25.
+**Java.** Published class files target Java 17. `errand4s-kyo` needs JDK 25, because kyo ships Java 25 class files,
+`errand4s-ox` needs JDK 21, and `errand4s-rapid` is better off on JDK 21 or newer, where rapid runs on virtual threads. Building the project needs JDK 25.
 
 **MongoDB.** The store needs MongoDB 6.0 or newer. The integration tests run against 6.0 and 8.2, each as a standalone
 server and as a replica set.
@@ -356,7 +358,7 @@ Four decisions shape the library. The reasons, and what was rejected, are in [DE
   MongoDB transaction. To move from it, read [Coming from JobRunr](docs/coming-from-jobrunr.md).
 * **[Ratchet](https://github.com/ratchet-run/ratchet)** is a Java scheduler for Jakarta EE, Spring Boot, Quarkus and
   Micronaut, with MongoDB among its stores. Its MongoDB store needs a replica set. `errand4s` needs one only for
-  transactions, and fits cats-effect, ZIO, Kyo and rapid.
+  transactions, and fits cats-effect, ZIO, Kyo, rapid and ox.
 * **[db-scheduler](https://github.com/kagkarlsson/db-scheduler)** is a small Java scheduler for relational databases. If
   your data is in one, start there.
 
