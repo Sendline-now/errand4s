@@ -14,7 +14,6 @@ import errand4s.Errand
 import errand4s.{RunId, RunnerEvent}
 import errand4s.testkit.{InMemoryErrands, InMemoryTx, ManualClock}
 
-import errand4s.runtime.cats.CatsInstances.given
 import metrics4s.runtime.cats.CatsInstances.given
 import errand4s.testkit.InMemoryInstances.given
 

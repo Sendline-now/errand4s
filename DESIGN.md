@@ -17,7 +17,7 @@ Why `errand4s` is shaped the way it is. What it does is in the [guides](docs/REA
 * [Schedules have no leader](#schedules-have-no-leader)
 * [Cron is wall-clock time, Every is elapsed time](#cron-is-wall-clock-time-every-is-elapsed-time)
 * [A name is a contract between versions](#a-name-is-a-contract-between-versions)
-* [A second effect interface](#a-second-effect-interface)
+* [One effect for two libraries](#one-effect-for-two-libraries)
 * [The store is an interface](#the-store-is-an-interface)
 * [Deliberately not done](#deliberately-not-done)
 
@@ -142,11 +142,11 @@ nor failed nor buried.
 
 A payload that cannot be decoded goes straight to dead: the ninth try would fail like the first.
 
-## A second effect interface
+## One effect for two libraries
 
-`mongo4s` has its own `Effect`, and `errand4s` has another, so an application imports both. The Runner has to start
-fibers and cancel them one by one, which the interface of mongo4s does not offer, and `errand4s-core` depends on
-nothing, so it cannot borrow one. `Effect` has nine abstract members, and one import per runtime supplies them.
+The Runner starts fibers and cancels them one by one. Until `1.0.0` the interface of mongo4s had no such operation, so
+`errand4s` had one of its own, and an application imported both. Both are `bridge4s.AsyncEffect` now, and one import is
+enough.
 
 ## The store is an interface
 

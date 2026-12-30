@@ -5,6 +5,7 @@
 What the artifacts promise, and which versions of Scala, Java and MongoDB are supported.
 
 * [What the artifacts promise](#what-the-artifacts-promise)
+* [Upgrading from 0.4.x to 1.0.0](#upgrading-from-04x-to-100)
 * [Migration from 0.1.0](#migration-from-010)
 * [What the stored documents promise](#what-the-stored-documents-promise)
 * [Scala versions](#scala-versions)
@@ -15,12 +16,18 @@ What the artifacts promise, and which versions of Scala, Java and MongoDB are su
 ## What the artifacts promise
 
 * `versionScheme := "semver-spec"` describes the contract of published artifacts.
-* Binary compatibility is checked by [MiMa](https://github.com/lightbend/mima) where a baseline exists. `0.1.0` was
-  the first baseline. `0.2.0` breaks it on purpose, as listed below. `0.2.1`, `0.3.0` and `0.4.0` are checked
-  against every release since `0.2.0`: they only add to the API, so code built against `0.2.x` runs on them unchanged.
-* While the library is on `0.x`, a minor release may break binary or source compatibility. Every break is listed here
-  with a migration section. From `1.0.0` onward, breaks wait for a major release.
+* Binary compatibility is checked by [MiMa](https://github.com/lightbend/mima) on every CI build. `1.0.0` is the baseline.
+  A break waits for the next major release.
 * `errand4s-kyo` sits outside that promise while Kyo is on a release candidate (`1.0.0-RC7`).
+
+## Upgrading from 0.4.x to 1.0.0
+
+Recompile, and move mongo4s to `8.0.0` at the same time. Stored runs and schedules stay readable, and code that enqueues and
+handles errands needs no edit.
+
+* `errand4s.Effect` is now `bridge4s.AsyncEffect`, the same as in mongo4s. A Mongo application needs only the instances of
+  mongo4s, and can drop `errand4s.runtime.cats.CatsInstances.given` and the module `errand4s-cats`. Keeping both works too.
+* An `Effect` of your own has more members to implement. `await` is `fromCompletableFuture`, and `randomDouble` is gone.
 
 ## Migration from 0.1.0
 
@@ -103,6 +110,7 @@ CI runs the tests on JDK 17, 21 and 25. Building the repository needs JDK 25.
 
 ## Release history
 
+* `1.0.0`: the first stable release; the runtimes come from bridge4s. See the [changelog](CHANGELOG.md#100).
 * `0.4.0`: a `take` claims its free slots at the same time, and a waiting Runner is woken by a signal;
   `Effect.await` is new and has a default. Binary compatible with `0.2.x` and `0.3.0`; see the
   [changelog](CHANGELOG.md#040).

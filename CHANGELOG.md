@@ -5,7 +5,15 @@
 Notable changes per release. Binary compatibility rules and upgrade notes are in
 [COMPATIBILITY.md](COMPATIBILITY.md); what is left out is in [ROADMAP.md](ROADMAP.md).
 
-## Unreleased
+## 1.0.0
+
+The first stable release. Breaks now wait for the next major version. Not binary compatible with `0.4.x`: recompile. Stored
+runs stay readable. See [Upgrading from 0.4.x to 1.0.0](COMPATIBILITY.md#upgrading-from-04x-to-100).
+
+### Changed
+
+- The effects of all runtimes come from [bridge4s](https://github.com/Sendline-now/bridge4s) `1.0.0`. `errand4s.Effect` is `bridge4s.AsyncEffect`.
+- `errand4s-mongo4s` needs mongo4s `8.0.0`.
 
 ### Fixed
 
@@ -19,7 +27,7 @@ Notable changes per release. Binary compatibility rules and upgrade notes are in
 
 ### Dependencies
 
-- mongo4s 7.2.1, logging4s 7.2.1, metrics4s 2.1.2 and cats-effect 3.7.2. The build uses sbt 2.1.4.
+- bridge4s 1.0.0, mongo4s 8.0.0, metrics4s 3.0.0, logging4s 7.2.1 and cats-effect 3.7.2. The build uses sbt 2.1.4.
 
 ## 0.4.0
 

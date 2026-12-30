@@ -22,8 +22,7 @@ object MongoRuntimeScenario:
       else F.flatMap(F.sleep(40.millis))(_ => waitFor(condition, tries - 1))
     }
 
-  def run[F[*], S[*]](client: MongoClient[F, S], tag: String)(using F: Effect[F], S: mongo4s.Effect[F], bridge: RsBridge[F, S]): F[List[String]] =
-    val _    = S
+  def run[F[*], S[*]](client: MongoClient[F, S], tag: String)(using F: Effect[F], bridge: RsBridge[F, S]): F[List[String]] =
     val name = s"errand4s_rt_${tag}_${RunIds.newId().value.take(8)}"
     F.flatMap(client.getDatabase(name)) { database =>
       val body =
@@ -46,7 +45,6 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
     "run through a ZIO Runner on a real server" in {
       import zio.{Runtime, Task, Unsafe, ZIO}
       import mongo4s.zio.MongoClientResource
-      import errand4s.runtime.zio.ZioInstances.given
       import mongo4s.zio.ZioInstances.given
 
       val program: Task[List[String]] =
@@ -64,7 +62,6 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
       import mongo4s.kyo.KStream
       import mongo4s.kyo.MongoClientResource
       import errand4s.runtime.kyo.KIO
-      import errand4s.runtime.kyo.KyoInstances.given
       import mongo4s.kyo.KyoInstances.given
 
       given AllowUnsafe              = AllowUnsafe.embrace.danger
@@ -76,7 +73,6 @@ final class MongoRuntimesItSpec extends AnyWordSpec, Matchers:
 
     "run through a rapid Runner on a real server" in {
       import mongo4s.rapid.MongoClientResource
-      import errand4s.runtime.rapid.RapidInstances.given
       import mongo4s.rapid.RapidInstances.given
 
       val result = MongoClientResource

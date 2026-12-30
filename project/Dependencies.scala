@@ -6,9 +6,10 @@ object Dependencies {
     val scala3     = "3.9.0"
     val scala3Next = "3.10.1"
 
-    val mongo4s   = "7.2.1"
-    val metrics4s = "2.1.2"
+    val mongo4s   = "8.0.0"
+    val metrics4s = "3.0.0"
     val logging4s = "7.2.1"
+    val bridge4s  = "1.0.0"
 
     val catsEffect3       = "3.7.2"
     val catsEffectTesting = "1.8.0"
@@ -27,6 +28,14 @@ object Dependencies {
     val medeia      = "1.0.10"
 
     val scalatest = "3.2.20"
+  }
+
+  object Bridge4s {
+    val core  = "now.sendline" %% "bridge4s-core"  % Versions.bridge4s
+    val cats  = "now.sendline" %% "bridge4s-cats"  % Versions.bridge4s
+    val zio   = "now.sendline" %% "bridge4s-zio"   % Versions.bridge4s
+    val kyo   = "now.sendline" %% "bridge4s-kyo"   % Versions.bridge4s
+    val rapid = "now.sendline" %% "bridge4s-rapid" % Versions.bridge4s
   }
 
   object Mongo4s {

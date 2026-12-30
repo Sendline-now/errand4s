@@ -10,6 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 
 import errand4s.*
+import bridge4s.DelegatingEffect
 
 import errand4s.testkit.InMemoryInstances.given
 import errand4s.runtime.cats.CatsInstances.given
@@ -336,21 +337,14 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
     }
   }
 
-private final class HandlerDepth(inner: Effect[IO]) extends Effect[IO]:
+private final class HandlerDepth(inner: Effect[IO]) extends DelegatingEffect[IO](inner):
   private val open = new AtomicInteger(0)
   val deepest      = new AtomicInteger(0)
 
   private def entered[A](fa: IO[A]): IO[A] =
     IO(deepest.accumulateAndGet(open.incrementAndGet(), (left, right) => math.max(left, right))) *> fa.guarantee(IO(open.decrementAndGet()).void)
 
-  def pure[A](a: A): IO[A]                                                = inner.pure(a)
-  def delay[A](a: => A): IO[A]                                            = inner.delay(a)
-  def map[A, B](fa: IO[A])(f: A => B): IO[B]                              = inner.map(fa)(f)
-  def flatMap[A, B](fa: IO[A])(f: A => IO[B]): IO[B]                      = inner.flatMap(fa)(f)
-  def raiseError[A](error: Throwable): IO[A]                              = inner.raiseError(error)
-  def handleErrorWith[A](fa: IO[A])(f: Throwable => IO[A]): IO[A]         = inner.handleErrorWith(entered(fa))(f)
-  def guaranteeCase[A](fa: IO[A])(finalizer: ExitCase => IO[Unit]): IO[A] = inner.guaranteeCase(entered(fa))(finalizer)
-  def race[A, B](first: IO[A], second: IO[B]): IO[Either[A, B]]           = inner.race(first, second)
-  def start[A](fa: IO[A]): IO[Fiber[IO, A]]                               = inner.start(fa)
-  override def uncancelable[A](fa: IO[A]): IO[A]                          = inner.uncancelable(fa)
-  override def sleep(duration: FiniteDuration): IO[Unit]                  = inner.sleep(duration)
+  override def handleErrorWith[A](fa: IO[A])(f: Throwable => IO[A]): IO[A]         = super.handleErrorWith(entered(fa))(f)
+  override def attempt[A](fa: IO[A]): IO[Either[Throwable, A]]                     = super.attempt(entered(fa))
+  override def attemptAll[A](fa: IO[A]): IO[Either[Throwable, A]]                  = super.attemptAll(entered(fa))
+  override def guaranteeCase[A](fa: IO[A])(finalizer: ExitCase => IO[Unit]): IO[A] = super.guaranteeCase(entered(fa))(finalizer)

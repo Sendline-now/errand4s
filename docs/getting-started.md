@@ -7,26 +7,18 @@ The reasons behind the design are in [DESIGN.md](../DESIGN.md).
 
 ## Install
 
-Pick one runtime module, the Mongo store, and the mongo4s client for the same runtime:
+The Mongo store, and the mongo4s client for your runtime:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"    % "0.4.0",
-  "now.sendline" %% "errand4s-mongo4s" % "0.4.0",
-  "now.sendline" %% "mongo4s-cats"     % "7.2.1",
-  "now.sendline" %% "errand4s-testkit" % "0.4.0" % Test, // optional: the in-memory store
+  "now.sendline" %% "errand4s-mongo4s" % "1.0.0",
+  "now.sendline" %% "mongo4s-cats"     % "8.0.0", // or mongo4s-zio, mongo4s-kyo, mongo4s-rapid
+  "now.sendline" %% "errand4s-testkit" % "1.0.0" % Test, // optional: the in-memory store
 )
 ```
 
-| Runtime | Modules |
-| --- | --- |
-| cats-effect | `errand4s-cats`, `mongo4s-cats` |
-| ZIO | `errand4s-zio`, `mongo4s-zio` |
-| Kyo | `errand4s-kyo`, `mongo4s-kyo` |
-| rapid | `errand4s-rapid`, `mongo4s-rapid` |
-
-A runtime module brings `errand4s-core`. `errand4s-mongo4s` brings the core of mongo4s and the official MongoDB driver, but not the client for a runtime. The
-[module table](../README.md#modules) lists every artifact and what it is for.
+An application without MongoDB takes the runtime from `errand4s-cats`, `-zio`, `-kyo` or `-rapid` instead. The
+[module table](../README.md#modules) lists every artifact.
 
 Requirements: Scala 3.9 or newer, JDK 17 or newer (JDK 25 for `errand4s-kyo`) and MongoDB **6.0+** for the
 Mongo store. The partial unique index uses `$in` in its partial filter, which MongoDB added in 6.0. `MongoErrands.create` checks the version of the server and fails with `UnsupportedMongoVersion` rather than
@@ -52,7 +44,6 @@ import errand4s.mongo.MongoErrands
 
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
-import errand4s.runtime.cats.CatsInstances.given
 
 final case class Letter(to: String, template: String) derives WireCodec
 
@@ -99,19 +90,14 @@ What each part does:
 * `runner.run` returns `F[Unit]` and runs until its effect is cancelled. Cancellation performs the graceful stop:
   stop claiming, wait `shutdownGrace` for running handlers, cancel the rest and put their runs back into the queue.
 
-### The three imports
-
-A Mongo application imports three sets on purpose:
+### The two imports
 
 | Import | Supplies |
 | --- | --- |
-| `errand4s.runtime.cats.CatsInstances.given` | `errand4s.Effect[IO]`: sequencing, `race`, `start`/`Fiber` and finalizers for core and the Runner |
-| `mongo4s.cats.CatsInstances.given` | mongo4s's `Effect[IO]` and `RsBridge[IO, CatsStream[IO]]` for the Mongo client and the store's driver calls |
-| `errand4s.mongo.MongoInstances.given` | the `WireCodec`/`BsonDocumentCodec`/`BsonCodec` bridge to `Codec[A, BsonValue]`; it supplies no implicit `TxContext` |
+| `mongo4s.cats.CatsInstances.given` | the effect for both libraries, and the streams for the Mongo client |
+| `errand4s.mongo.MongoInstances.given` | the codec of the payload, from a `WireCodec`, a `BsonDocumentCodec` or a `BsonCodec` |
 
-`errand4s` has its own `Effect` because the Runner must start and cancel individual handler tasks, not only race
-two effects.
-For the in-memory testkit only `errand4s.runtime.cats.CatsInstances.given` is needed. See [Runtimes](runtimes.md).
+The in-memory testkit needs only `errand4s.runtime.cats.CatsInstances.given`. See [Runtimes](runtimes.md).
 
 `WireCodec` is mongo4s's own codec (derived, no third-party dependency). A `BsonDocumentCodec[A]` (medeia,
 zio-bson, calypso) or a `BsonCodec[A]` works through the same import; a type can have both a document codec and a
@@ -131,9 +117,8 @@ wire codec, so do not import two bridges that both apply to it. See [MongoDB](mo
 
 ## Other runtimes
 
-The same store and Runner work on ZIO, Kyo and rapid; only the runtime imports and the client acquisition change.
-`MongoErrands.create` still takes the mongo4s instance for that runtime and `errand4s`'s instance for core. See
-[Runtimes](runtimes.md) for the exact imports and the `Effect` members.
+The same store and Runner work on ZIO, Kyo and rapid; only the imports and the way to acquire the client change. See
+[Runtimes](runtimes.md).
 
 To test without a server, `errand4s-testkit` has a real in-memory store. See [Testing](testing.md).
 

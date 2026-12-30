@@ -59,13 +59,12 @@ nor an effect library.
 
 ## Quick start
 
-Add a runtime module and the Mongo store. This example uses `cats-effect`:
+Add the Mongo store and the MongoDB client of your runtime. This example uses `cats-effect`:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "errand4s-cats"    % "0.4.0",
-  "now.sendline" %% "errand4s-mongo4s" % "0.4.0",
-  "now.sendline" %% "mongo4s-cats"     % "7.2.1", // the MongoDB client for the same runtime
+  "now.sendline" %% "errand4s-mongo4s" % "1.0.0",
+  "now.sendline" %% "mongo4s-cats"     % "8.0.0", // the MongoDB client for the same runtime
 )
 ```
 
@@ -89,7 +88,6 @@ import errand4s.mongo.MongoErrands
 
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
-import errand4s.runtime.cats.CatsInstances.given
 
 final case class Letter(to: String, template: String) derives WireCodec
 
@@ -204,7 +202,7 @@ errand's `withRetention`. More in [Operations](docs/operations.md).
 `errand4s-testkit` has a real in-memory store, a manual clock and a shared conformance suite:
 
 ```scala
-libraryDependencies += "now.sendline" %% "errand4s-testkit" % "0.4.0" % Test
+libraryDependencies += "now.sendline" %% "errand4s-testkit" % "1.0.0" % Test
 
 val errands = InMemoryErrands[IO, Any](ManualClock())
 ```
@@ -220,8 +218,9 @@ val errands = InMemoryErrands[IO, Any](ManualClock())
 | `errand4s-kyo` | `A < (Async & Abort[Throwable])` | `errand4s.runtime.kyo.KyoInstances.given` |
 | `errand4s-rapid` | `rapid.Task` | `errand4s.runtime.rapid.RapidInstances.given` |
 
-To change runtime, swap the module and the import. A Mongo application also imports the mongo4s instances for that
-runtime (needed for the client) and `errand4s.mongo.MongoInstances.given`. `errand4s` has its own `Effect` because the Runner has to start and cancel fibers, which mongo4s's `Effect` does not offer. See [Runtimes](docs/runtimes.md).
+A Mongo application does not need these modules: the instances of mongo4s for the same runtime, such as
+`mongo4s.cats.CatsInstances.given`, serve both libraries. To change runtime, swap the module and the import. See
+[Runtimes](docs/runtimes.md).
 
 ## Choose a codec
 
@@ -281,7 +280,7 @@ Runnable applications are in [examples/](examples/src/main/scala/errand4s/exampl
 Published for `Scala 3.9` under `now.sendline`:
 
 ```scala
-"now.sendline" %% "errand4s-<module>" % "0.4.0"
+"now.sendline" %% "errand4s-<module>" % "1.0.0"
 ```
 
 | | Module | Notes |
@@ -310,7 +309,6 @@ flowchart LR
     mongo["errand4s-mongo4s<br/>MongoErrands[F, S]"] -->|"given Codec, TxContext"| core
     mongo --> mongo4s["mongo4s-core + driver"]
     RT["runtime<br/>cats-effect · ZIO · Kyo · rapid"] -->|"given Effect[F]"| core
-    RT -->|"given mongo4s Effect, RsBridge"| mongo
     TK["errand4s-testkit"] -->|"in-memory Errands"| core
     INT["metrics4s · grafana · logging4s"] -->|"optional integrations"| core
 ```

@@ -11,7 +11,6 @@ import errand4s.mongo.{MongoErrands, MongoInstances}
 
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
-import errand4s.runtime.cats.CatsInstances.given
 
 final case class Letter(to: String, template: String) derives WireCodec
 
