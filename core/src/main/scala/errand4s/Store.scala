@@ -136,11 +136,10 @@ trait ErrandPosting[F[*], Tx]:
     enqueueAuto(submission, options.after, options.key, options.id)
 
   def enqueueAll[A](entries: Iterable[(Submission[A], EnqueueOptions)])(using F: Effect[F], codec: Codec[A, Encoded], tx: TxContext[Tx]): F[List[Enqueued]] =
-    def loop(remaining: List[(Submission[A], EnqueueOptions)], done: List[Enqueued]): F[List[Enqueued]] =
-      remaining match
-        case Nil                           => F.pure(done.reverse)
-        case (submission, options) :: rest => F.flatMap(enqueue(submission, options))(enqueued => loop(rest, enqueued :: done))
-    loop(entries.toList, Nil)
+    F.tailRecM((entries.toList, List.empty[Enqueued])) {
+      case (Nil, done)                           => F.pure(Right(done.reverse))
+      case ((submission, options) :: rest, done) => F.map(enqueue(submission, options))(enqueued => Left((rest, enqueued :: done)))
+    }
 
   def enqueueAll[A](submissions: Iterable[Submission[A]], after: FiniteDuration = Duration.Zero)(using
       F: Effect[F],
@@ -227,29 +226,31 @@ trait ErrandExecution[F[*]]:
   def statsByKind(using Effect[F]): F[Map[String, QueueStats]]
 
   def retryAllDead(name: String, limit: Int = 1000)(using F: Effect[F]): F[Int] =
-    def loop(remaining: List[DeadLetter], count: Int): F[Int] =
-      remaining match
-        case Nil          => F.pure(count)
-        case head :: tail =>
-          F.flatMap(retryDead(head.id)) {
-            case Change.Requeued => loop(tail, count + 1)
-            case _               => loop(tail, count)
+    F.flatMap(deadLetters(Some(name), limit, None)) { entries =>
+      F.tailRecM((entries, 0)) {
+        case (Nil, count)          => F.pure(Right(count))
+        case (head :: tail, count) =>
+          F.map(retryDead(head.id)) {
+            case Change.Requeued => Left((tail, count + 1))
+            case _               => Left((tail, count))
           }
-    F.flatMap(deadLetters(Some(name), limit, None))(entries => loop(entries, 0))
+      }
+    }
 
 trait Errands[F[*], Tx] extends ErrandPosting[F, Tx], ErrandExecution[F]:
   type Encoded
 
   def unscheduleExcept(keep: Set[ScheduleId])(using F: Effect[F], tx: TxContext[Tx]): F[Int] =
-    def loop(ids: List[ScheduleId], removed: Int): F[Int] =
-      ids match
-        case Nil          => F.pure(removed)
-        case head :: tail =>
-          F.flatMap(unschedule(head)(using F, tx)) {
-            case Change.Unscheduled => loop(tail, removed + 1)
-            case _                  => loop(tail, removed)
+    F.flatMap(schedules(Set.empty, Int.MaxValue)) { all =>
+      F.tailRecM((all.map(_.id).filterNot(keep.contains), 0)) {
+        case (Nil, removed)          => F.pure(Right(removed))
+        case (head :: tail, removed) =>
+          F.map(unschedule(head)(using F, tx)) {
+            case Change.Unscheduled => Left((tail, removed + 1))
+            case _                  => Left((tail, removed))
           }
-    F.flatMap(schedules(Set.empty, Int.MaxValue))(all => loop(all.map(_.id).filterNot(keep.contains), 0))
+      }
+    }
 
   def unscheduleExceptAuto(keep: Set[ScheduleId])(using F: Effect[F]): F[Int] =
     unscheduleExcept(keep)(using F, TxContext.none)

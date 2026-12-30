@@ -104,7 +104,7 @@ table. From `errand4s`'s side:
 
 * a normal return commits the errand document with the rest of the body;
 * a raised error rolls it back;
-* a cancelled body is rolled back by mongo4s on cats, zio and kyo; on rapid the server timeout applies;
+* a cancelled body is rolled back by mongo4s on every runtime;
 * a rollback failure is attached as a suppressed exception by mongo4s, not swapped for the original error.
 
 When the body fails, the `enqueue` call may have already built an `Enqueued` value and a run id. That id was

@@ -29,7 +29,7 @@ first; the rest can be read in any order.
 | --- | --- |
 | [MongoDB](mongodb.md) | know the document, the indexes, the atomic operations and the measured query plans |
 | [Testing](testing.md) | use `InMemoryErrands`, `ManualClock` and `ConformanceSuite`, or test with a real codec |
-| [Runtimes](runtimes.md) | compare the four runtimes, understand the two effect imports, or write your own runtime |
+| [Runtimes](runtimes.md) | compare the five runtimes, understand the two effect imports, or write your own runtime |
 | [Observability](observability.md) | register metrics, render the Grafana dashboard, log lifecycle events without payloads |
 | [Errors](errors.md) | interpret `CodecException`, `Permanent`, `Late`, `Change` and MongoDB errors |
 

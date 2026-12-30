@@ -6,10 +6,10 @@ object Dependencies {
     val scala3     = "3.9.0"
     val scala3Next = "3.10.1"
 
-    val mongo4s   = "8.0.0"
+    val mongo4s   = "8.0.1"
     val metrics4s = "3.0.0"
     val logging4s = "7.2.1"
-    val bridge4s  = "1.0.0"
+    val bridge4s  = "1.0.1"
 
     val catsEffect3       = "3.7.2"
     val catsEffectTesting = "1.8.0"
@@ -19,6 +19,8 @@ object Dependencies {
     val kyo = "1.0.0-RC7"
 
     val rapid = "2.10.0"
+
+    val ox = "1.1.3"
 
     val testcontainers = "2.0.5"
 
@@ -36,6 +38,7 @@ object Dependencies {
     val zio   = "now.sendline" %% "bridge4s-zio"   % Versions.bridge4s
     val kyo   = "now.sendline" %% "bridge4s-kyo"   % Versions.bridge4s
     val rapid = "now.sendline" %% "bridge4s-rapid" % Versions.bridge4s
+    val ox    = "now.sendline" %% "bridge4s-ox"    % Versions.bridge4s
   }
 
   object Mongo4s {
@@ -44,6 +47,7 @@ object Dependencies {
     val zio   = "now.sendline" %% "mongo4s-zio"   % Versions.mongo4s
     val kyo   = "now.sendline" %% "mongo4s-kyo"   % Versions.mongo4s
     val rapid = "now.sendline" %% "mongo4s-rapid" % Versions.mongo4s
+    val ox    = "now.sendline" %% "mongo4s-ox"    % Versions.mongo4s
   }
 
   object Metrics4s {
@@ -84,6 +88,10 @@ object Dependencies {
 
   object Rapid {
     val rapidCore = "com.outr" %% "rapid-core" % Versions.rapid
+  }
+
+  object Ox {
+    val core = "com.softwaremill.ox" %% "core" % Versions.ox
   }
 
   object IntegrationTesting {

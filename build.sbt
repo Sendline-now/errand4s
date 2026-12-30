@@ -1,7 +1,7 @@
 import Dependencies.Versions
 import com.typesafe.tools.mima.plugin.MimaKeys.mimaPreviousArtifacts
 
-lazy val binaryCompatibleWith = Set.empty[String]
+lazy val binaryCompatibleWith = Set("1.0.0")
 
 lazy val requiredJdk = 25
 
@@ -44,7 +44,7 @@ lazy val commonSettings = olderJdkSettings ++ Seq(
   organizationHomepage   := Some(uri("https://oss.sendline.now/")),
   homepage               := Some(uri("https://oss.sendline.now/errand4s/")),
   description            := "Durable jobs and a transactional outbox for Scala 3 on MongoDB",
-  version                := "1.0.0",
+  version                := "1.1.0",
   versionScheme          := Some("semver-spec"),
   scalaVersion           := Versions.scala3,
   parallelExecution      := true,
@@ -148,6 +148,16 @@ lazy val rapid = project
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
+lazy val ox = project
+  .in(file("runtime/ox"))
+  .settings(commonSettings)
+  .settings(
+    name                  := "errand4s-ox",
+    mimaPreviousArtifacts := Set.empty,
+    libraryDependencies ++= Seq(Dependencies.Bridge4s.ox, Dependencies.Ox.core),
+  )
+  .dependsOn(core, testkit % "test->compile;test->test")
+
 lazy val testkit = project
   .in(file("testkit"))
   .settings(commonSettings)
@@ -174,7 +184,7 @@ lazy val mongo = project
       Dependencies.Kyo.kyoCore             % Test,
     ),
   )
-  .dependsOn(core, testkit % Test, cats % Test, zio % Test, kyo % Test, rapid % Test)
+  .dependsOn(core, testkit % Test, cats % Test, zio % Test, kyo % Test, rapid % Test, ox % Test)
 
 lazy val metrics4sIntegration = project
   .in(file("metrics4s"))
@@ -235,6 +245,7 @@ lazy val it = project
       Dependencies.Mongo4s.zio,
       Dependencies.Mongo4s.kyo,
       Dependencies.Mongo4s.rapid,
+      Dependencies.Mongo4s.ox,
       Dependencies.Cats.catsEffect3,
       Dependencies.Cats.catsEffect3Testing,
       Dependencies.IntegrationTesting.testcontainersMongo,
@@ -244,7 +255,7 @@ lazy val it = project
       Dependencies.Benchmarks.jacksonTime % Test,
     ),
   )
-  .dependsOn(core, mongo, cats, zio, kyo, rapid, testkit)
+  .dependsOn(core, mongo, cats, zio, kyo, rapid, ox, testkit)
 
 lazy val examples = project
   .in(file("examples"))
@@ -260,7 +271,7 @@ lazy val examples = project
       Dependencies.Rapid.rapidCore,
     ),
   )
-  .dependsOn(core, mongo, cats, zio, kyo, rapid, testkit)
+  .dependsOn(core, mongo, cats, zio, kyo, rapid, ox, testkit)
 
 lazy val benchmarks = project
   .in(file("benchmarks"))
@@ -291,13 +302,14 @@ lazy val clientBenchmarks = project
       Dependencies.Mongo4s.zio,
       Dependencies.Mongo4s.kyo,
       Dependencies.Mongo4s.rapid,
+      Dependencies.Mongo4s.ox,
       Dependencies.Benchmarks.driverSync,
       Dependencies.Benchmarks.jobrunr,
       Dependencies.Benchmarks.jackson,
       Dependencies.Benchmarks.jacksonTime,
     ),
   )
-  .dependsOn(benchmarks, core, mongo, cats, zio, kyo, rapid, testkit)
+  .dependsOn(benchmarks, core, mongo, cats, zio, kyo, rapid, ox, testkit)
 
 lazy val root = project
   .in(file("."))
@@ -306,4 +318,4 @@ lazy val root = project
   .settings(
     name := "errand4s",
   )
-  .aggregate(core, cats, zio, kyo, rapid, testkit, mongo, metrics4sIntegration, grafana, logging4sIntegration, examples, benchmarks, clientBenchmarks)
+  .aggregate(core, cats, zio, kyo, rapid, ox, testkit, mongo, metrics4sIntegration, grafana, logging4sIntegration, examples, benchmarks, clientBenchmarks)

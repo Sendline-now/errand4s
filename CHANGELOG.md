@@ -5,6 +5,21 @@
 Notable changes per release. Binary compatibility rules and upgrade notes are in
 [COMPATIBILITY.md](COMPATIBILITY.md); what is left out is in [ROADMAP.md](ROADMAP.md).
 
+## 1.1.0
+
+Binary compatible with `1.0.0`.
+
+### Added
+
+- **`errand4s-ox`, a fifth runtime.** On [ox](https://ox.softwaremill.com) a handler is a plain function and the Runner runs
+  in a `supervised` scope. When the scope ends, running handlers get `shutdownGrace`. Needs JDK 21. See
+  [Runtimes](docs/runtimes.md#direct-style-on-ox).
+
+### Changed
+
+- The loops of the Runner and `enqueueAll` use constant stack on every runtime.
+- `bridge4s` `1.0.1` and `mongo4s` `8.0.1`.
+
 ## 1.0.0
 
 The first stable release. Breaks now wait for the next major version. Not binary compatible with `0.4.x`: recompile. Stored
