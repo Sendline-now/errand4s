@@ -24,7 +24,6 @@ final class ErrandWorker[F[*]](run: Run[F])(using F: Effect[F]):
 
 final class MongoErrandStack[F[*], S[*]](client: MongoClient[F, S], run: Run[F], admin: Admin, sameProcess: Boolean, idleNeighbour: Boolean)(using
     F: Effect[F],
-    M: mongo4s.Effect[F],
     bridge: RsBridge[F, S],
 ) extends Stack:
   private given codec: Codec[Letter, BsonValue] = MongoInstances.wireCodec[Letter]

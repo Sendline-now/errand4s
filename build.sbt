@@ -1,7 +1,7 @@
 import Dependencies.Versions
 import com.typesafe.tools.mima.plugin.MimaKeys.mimaPreviousArtifacts
 
-lazy val binaryCompatibleWith = Set("0.2.0", "0.2.1", "0.3.0")
+lazy val binaryCompatibleWith = Set.empty[String]
 
 lazy val requiredJdk = 25
 
@@ -44,7 +44,7 @@ lazy val commonSettings = olderJdkSettings ++ Seq(
   organizationHomepage   := Some(uri("https://oss.sendline.now/")),
   homepage               := Some(uri("https://oss.sendline.now/errand4s/")),
   description            := "Durable jobs and a transactional outbox for Scala 3 on MongoDB",
-  version                := "0.4.0",
+  version                := "1.0.0",
   versionScheme          := Some("semver-spec"),
   scalaVersion           := Versions.scala3,
   parallelExecution      := true,
@@ -103,7 +103,8 @@ lazy val core = project
   .in(file("core"))
   .settings(commonSettings)
   .settings(
-    name := "errand4s-core"
+    name := "errand4s-core",
+    libraryDependencies += Dependencies.Bridge4s.core,
   )
 
 lazy val cats = project
@@ -112,6 +113,7 @@ lazy val cats = project
   .settings(
     name := "errand4s-cats",
     libraryDependencies ++= Seq(
+      Dependencies.Bridge4s.cats,
       Dependencies.Cats.catsEffect3,
       Dependencies.Cats.catsEffect3Testing % Test,
     ),
@@ -123,7 +125,7 @@ lazy val zio = project
   .settings(commonSettings)
   .settings(
     name := "errand4s-zio",
-    libraryDependencies += Dependencies.Zio.zio,
+    libraryDependencies += Dependencies.Bridge4s.zio,
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
@@ -133,7 +135,7 @@ lazy val kyo = project
   .settings(
     name                  := "errand4s-kyo",
     mimaPreviousArtifacts := Set.empty,
-    libraryDependencies ++= Seq(Dependencies.Kyo.kyoCore, Dependencies.Kyo.kyoData),
+    libraryDependencies += Dependencies.Bridge4s.kyo,
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
@@ -142,7 +144,7 @@ lazy val rapid = project
   .settings(commonSettings)
   .settings(
     name := "errand4s-rapid",
-    libraryDependencies += Dependencies.Rapid.rapidCore,
+    libraryDependencies += Dependencies.Bridge4s.rapid,
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 

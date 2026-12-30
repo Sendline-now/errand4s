@@ -36,7 +36,6 @@ object RapidStacks:
   import mongo4s.MongoClient
   import mongo4s.rapid.RapidStream
 
-  import mongo4s.rapid.RapidInstances.given
   import errand4s.runtime.rapid.RapidInstances.given
 
   private val run: Run[Task] = [A] => (task: Task[A]) => task.sync()
@@ -50,7 +49,6 @@ object KyoStacks:
   import mongo4s.kyo.KStream
   import errand4s.runtime.kyo.KIO
 
-  import mongo4s.kyo.KyoInstances.given
   import errand4s.runtime.kyo.KyoInstances.given
 
   private given AllowUnsafe = AllowUnsafe.embrace.danger

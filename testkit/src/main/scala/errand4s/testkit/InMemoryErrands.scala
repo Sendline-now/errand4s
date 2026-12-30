@@ -603,7 +603,7 @@ final class InMemoryErrands[F[*], E](
   def withTransaction[A](body: Option[InMemoryTx[E]] ?=> F[A])(using F: Effect[F]): F[A] =
     F.flatMap(F.delay(snapshot())) { state =>
       val tx = new InMemoryTx[E](state, state.runs, state.schedules)
-      F.flatMap(F.attempt(F.suspend(body(using Some(tx))))) {
+      F.flatMap(F.attemptAll(F.suspend(body(using Some(tx))))) {
         case Right(value) =>
           F.flatMap(F.delay(commit(tx)))(_ => F.pure(value))
         case Left(error)  =>

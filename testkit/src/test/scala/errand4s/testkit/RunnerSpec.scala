@@ -10,6 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 
 import errand4s.*
+import bridge4s.DelegatingEffect
 
 import errand4s.testkit.InMemoryInstances.given
 import errand4s.runtime.cats.CatsInstances.given
@@ -79,6 +80,35 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         one._3 shouldBe 0
         two._2 shouldBe 1
         two._3 should be > 200
+    }
+
+    "go on advancing schedules, once per pollEvery, while its only slot is busy" in {
+      val advances = new AtomicInteger(0)
+      val takes    = new AtomicInteger(0)
+      val store    = InMemoryErrands[IO, Any](ManualClock())
+      val hooked   = Hooked[IO, InMemoryTx[Any], Any](
+        store,
+        hooks(
+          beforeAdvance = () => IO(advances.incrementAndGet()).flatMap(n => if n == 3 then IO.raiseError(new RuntimeException("not primary")) else IO.unit),
+          beforeTake = () => IO(takes.incrementAndGet(): Unit),
+        ),
+      )
+      val job      = Errand[String]("long")
+      val runner   = Runner(hooked).handle(job)(_ => IO.never).pollEvery(50.millis).shutdownGrace(10.millis)
+      for
+        _       <- store.enqueueAuto(job("x"))
+        fiber   <- runner.run.start
+        _       <- waitUntil(store.running(Set("long"), 1).map(_.nonEmpty), attempts = 200)
+        before  <- IO(takes.get())
+        started <- IO.monotonic
+        reached <- waitUntil(IO(advances.get() >= 6), attempts = 500)
+        ended   <- IO.monotonic
+        after   <- IO(takes.get())
+        _       <- fiber.cancel
+      yield
+        reached shouldBe true
+        after shouldBe before
+        advances.get().toLong should be <= (ended - started).toMillis / 50 + 3
     }
 
     "retry a failed finish write without calling the handler again" in {
@@ -336,21 +366,14 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
     }
   }
 
-private final class HandlerDepth(inner: Effect[IO]) extends Effect[IO]:
+private final class HandlerDepth(inner: Effect[IO]) extends DelegatingEffect[IO](inner):
   private val open = new AtomicInteger(0)
   val deepest      = new AtomicInteger(0)
 
   private def entered[A](fa: IO[A]): IO[A] =
     IO(deepest.accumulateAndGet(open.incrementAndGet(), (left, right) => math.max(left, right))) *> fa.guarantee(IO(open.decrementAndGet()).void)
 
-  def pure[A](a: A): IO[A]                                                = inner.pure(a)
-  def delay[A](a: => A): IO[A]                                            = inner.delay(a)
-  def map[A, B](fa: IO[A])(f: A => B): IO[B]                              = inner.map(fa)(f)
-  def flatMap[A, B](fa: IO[A])(f: A => IO[B]): IO[B]                      = inner.flatMap(fa)(f)
-  def raiseError[A](error: Throwable): IO[A]                              = inner.raiseError(error)
-  def handleErrorWith[A](fa: IO[A])(f: Throwable => IO[A]): IO[A]         = inner.handleErrorWith(entered(fa))(f)
-  def guaranteeCase[A](fa: IO[A])(finalizer: ExitCase => IO[Unit]): IO[A] = inner.guaranteeCase(entered(fa))(finalizer)
-  def race[A, B](first: IO[A], second: IO[B]): IO[Either[A, B]]           = inner.race(first, second)
-  def start[A](fa: IO[A]): IO[Fiber[IO, A]]                               = inner.start(fa)
-  override def uncancelable[A](fa: IO[A]): IO[A]                          = inner.uncancelable(fa)
-  override def sleep(duration: FiniteDuration): IO[Unit]                  = inner.sleep(duration)
+  override def handleErrorWith[A](fa: IO[A])(f: Throwable => IO[A]): IO[A]         = super.handleErrorWith(entered(fa))(f)
+  override def attempt[A](fa: IO[A]): IO[Either[Throwable, A]]                     = super.attempt(entered(fa))
+  override def attemptAll[A](fa: IO[A]): IO[Either[Throwable, A]]                  = super.attemptAll(entered(fa))
+  override def guaranteeCase[A](fa: IO[A])(finalizer: ExitCase => IO[Unit]): IO[A] = super.guaranteeCase(entered(fa))(finalizer)

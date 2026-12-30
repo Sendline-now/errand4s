@@ -65,7 +65,7 @@ final class ConformanceSuite[F[*], Tx, A](
       remaining match
         case Nil                  => F.pure(failures.reverse)
         case (name, body) :: tail =>
-          F.flatMap(F.attempt(body)) {
+          F.flatMap(F.attemptAll(body)) {
             case Right(_)  => loop(tail, failures)
             case Left(err) => loop(tail, s"$name: ${Option(err.getMessage).getOrElse(err.getClass.getName)}" :: failures)
           }

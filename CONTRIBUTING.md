@@ -26,7 +26,7 @@ started with, so run `sbt shutdown` before you change it.
 
 | Path | What lives there |
 | --- | --- |
-| `core` | `Errand`, `Runner`, the schedules, the store's interface and `Effect`. It depends on nothing |
+| `core` | `Errand`, `Runner`, the schedules, the store's interface and `Effect`. It depends on bridge4s only |
 | `mongo` | the MongoDB store |
 | `runtime/*` | `Effect` for each runtime |
 | `testkit` | `InMemoryErrands`, `ManualClock` and `ConformanceSuite` |

@@ -77,7 +77,6 @@ import errand4s.mongo.MongoErrands
 
 import mongo4s.cats.CatsInstances.given
 import errand4s.mongo.MongoInstances.given
-import errand4s.runtime.cats.CatsInstances.given
 
 final case class Welcome(email: String) derives WireCodec
 

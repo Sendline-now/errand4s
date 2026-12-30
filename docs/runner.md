@@ -93,11 +93,11 @@ an errand with the payload type its handler expects. See [Errands and retries](e
    A failed outcome write is retried every `writeRetryEvery` while a lease keeper keeps renewing the claim, so a
    finished handler is not run again just because the first `finish` write failed. Only a lost token (`Late`)
    stops the retry loop.
-8. When a poll took work or a handler finished, poll again at once; when every slot is busy, wait without a database
-   query until a handler finishes. Otherwise sleep `pollEvery` with a random factor in [0.8, 1.0], then poll again. A
-   handler that finishes, or an enqueue in the same process, ends either wait at once: the Runner waits on a signal
-   and not in steps. The length is a liveness choice, not a correctness one: a poll may run late; the server clock and
-   the indexes decide eligibility.
+8. When a poll took work or a handler finished, poll again at once; when every slot is busy, wait until a handler
+   finishes, and send no query but the one that advances the schedules. Otherwise sleep `pollEvery` with a random
+   factor in [0.8, 1.0], then poll again. A handler that finishes, or an enqueue in the same process, ends either wait
+   at once: the Runner waits on a signal and not in steps. The length is a liveness choice, not a correctness one: a
+   poll may run late; the server clock and the indexes decide eligibility.
 
 `withHandlerTimeout(d)` races the handler against a sleep of `d`. If the sleep wins, the handler is cancelled and
 `HandlerTimedOut(d)` follows the normal retry policy (a `Handler` failure, counted attempt). The timeout is
