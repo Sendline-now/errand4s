@@ -10,6 +10,7 @@ first; the rest can be read in any order.
 | Guide | Read it when you want to |
 | --- | --- |
 | [Getting started](getting-started.md) | install the library, understand the quick start, or use another runtime or codec |
+| [Coming from JobRunr](coming-from-jobrunr.md) | move jobs over one kind at a time, and drain what JobRunr has queued |
 
 ## Writing and running errands
 

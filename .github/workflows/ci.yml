@@ -48,7 +48,7 @@ jobs:
         run: sbt "Test/compile; it/Test/compile; benchmarks/compile; clientBenchmarks/compile"
 
       - name: Test
-        run: sbt "testOnly *"
+        run: sbt "testOnly *; it/testOnly *ComingFromJobRunrSpec"
 
       - name: Binary compatibility
         run: sbt mimaReportBinaryIssues
