@@ -238,6 +238,10 @@ lazy val it = project
       Dependencies.Cats.catsEffect3,
       Dependencies.Cats.catsEffect3Testing,
       Dependencies.IntegrationTesting.testcontainersMongo,
+      Dependencies.Benchmarks.jobrunr     % Test,
+      Dependencies.Benchmarks.driverSync  % Test,
+      Dependencies.Benchmarks.jackson     % Test,
+      Dependencies.Benchmarks.jacksonTime % Test,
     ),
   )
   .dependsOn(core, mongo, cats, zio, kyo, rapid, testkit)

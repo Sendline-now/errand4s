@@ -259,6 +259,7 @@ Runner, the in-memory store, the codecs, the four runtimes and how to run it you
 | Guide | What it covers |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | installing, the quick start line by line, other runtimes and codecs |
+| [Coming from JobRunr](docs/coming-from-jobrunr.md) | both libraries in one service, jobs that are already queued, what behaves differently |
 | [Errands and retries](docs/errands.md) | defining an errand, `Run`, states, attempts, backoff, `Permanent` |
 | [Runner](docs/runner.md) | handlers, concurrency, polling and reclaim, lease renewal, graceful shutdown, unknown kinds |
 | [Transactions](docs/transactions.md) | `withTransaction`, `TxContext`, retries of the body, standalone MongoDB |
@@ -352,7 +353,7 @@ Four decisions shape the library. The reasons, and what was rejected, are in [DE
 * **[JobRunr](https://www.jobrunr.io)** is a mature Java scheduler that supports MongoDB among many stores and comes with
   a dashboard. Its jobs are Java lambdas, stored as class and method names, and joining the application's transaction is a
   feature of JobRunr Pro for SQL stores. In `errand4s` a job is a name you choose with a typed payload, and it joins a
-  MongoDB transaction.
+  MongoDB transaction. To move from it, read [Coming from JobRunr](docs/coming-from-jobrunr.md).
 * **[Ratchet](https://github.com/ratchet-run/ratchet)** is a Java scheduler for Jakarta EE, Spring Boot, Quarkus and
   Micronaut, with MongoDB among its stores. Its MongoDB store needs a replica set. `errand4s` needs one only for
   transactions, and fits cats-effect, ZIO, Kyo and rapid.
