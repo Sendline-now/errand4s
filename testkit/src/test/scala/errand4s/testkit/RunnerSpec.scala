@@ -82,6 +82,35 @@ final class RunnerSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         two._3 should be > 200
     }
 
+    "go on advancing schedules, once per pollEvery, while its only slot is busy" in {
+      val advances = new AtomicInteger(0)
+      val takes    = new AtomicInteger(0)
+      val store    = InMemoryErrands[IO, Any](ManualClock())
+      val hooked   = Hooked[IO, InMemoryTx[Any], Any](
+        store,
+        hooks(
+          beforeAdvance = () => IO(advances.incrementAndGet()).flatMap(n => if n == 3 then IO.raiseError(new RuntimeException("not primary")) else IO.unit),
+          beforeTake = () => IO(takes.incrementAndGet(): Unit),
+        ),
+      )
+      val job      = Errand[String]("long")
+      val runner   = Runner(hooked).handle(job)(_ => IO.never).pollEvery(50.millis).shutdownGrace(10.millis)
+      for
+        _       <- store.enqueueAuto(job("x"))
+        fiber   <- runner.run.start
+        _       <- waitUntil(store.running(Set("long"), 1).map(_.nonEmpty), attempts = 200)
+        before  <- IO(takes.get())
+        started <- IO.monotonic
+        reached <- waitUntil(IO(advances.get() >= 6), attempts = 500)
+        ended   <- IO.monotonic
+        after   <- IO(takes.get())
+        _       <- fiber.cancel
+      yield
+        reached shouldBe true
+        after shouldBe before
+        advances.get().toLong should be <= (ended - started).toMillis / 50 + 3
+    }
+
     "retry a failed finish write without calling the handler again" in {
       val clock    = ManualClock()
       val store    = InMemoryErrands[IO, Any](clock)

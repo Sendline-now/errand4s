@@ -238,7 +238,8 @@ final class Runner[F[*], E] private (
     if state.stopping.get() then F.unit
     else
       val freeTotal = handlers.foldLeft(0)((total, handler) => total + math.max(0, handler.concurrent - state.activeFor(handler.name)))
-      if freeTotal == 0 && !state.active.isEmpty then F.flatMap(sleepWithWake(state, slotPause))(_ => loop(state, names, worker))
+      if freeTotal == 0 && !state.active.isEmpty then
+        F.flatMap(advanceWhileBusy(state, names))(_ => F.flatMap(sleepWithWake(state, slotPause))(_ => loop(state, names, worker)))
       else
         val polled: F[Option[Boolean]] = Effect.recoverAll(F.map(pollOnce(state, names, worker))(claimed => Option(claimed))) { error =>
           F.flatMap(notify(state, RunnerEvent.PollFailed(error)))(_ => F.delay { state.nextReclaim.set(Long.MinValue); None })
@@ -282,10 +283,8 @@ final class Runner[F[*], E] private (
         if includeExpired
         then F.flatMap(errands.reap(names))(count => if count > 0 then notify(state, RunnerEvent.Abandoned(count)) else F.unit)
         else F.unit
-      val advanceNow     = now.toNanos >= state.nextAdvance.get()
-      if advanceNow then state.nextAdvance.set(now.toNanos + pollEvery.toNanos): Unit
       F.flatMap(reaped) { _ =>
-        F.flatMap(if advanceNow then advance(state, names) else F.unit) { _ =>
+        F.flatMap(advanceWhenDue(state, names, now)) { _ =>
           F.flatMap(if names.size == 1 then F.pure(names.toList) else errands.actionable(names, includeExpired)) { actionable =>
             val known                                                          = actionable.filter(names.contains)
             def fillAll(remaining: List[String], claimed: Boolean): F[Boolean] =
@@ -297,6 +296,17 @@ final class Runner[F[*], E] private (
           }
         }
       }
+    }
+
+  private def advanceWhileBusy(state: RunnerState[F, E], names: Set[String])(using F: Effect[F]): F[Unit] =
+    Effect.recoverAll(F.flatMap(F.monotonic)(advanceWhenDue(state, names, _)))(error => notify(state, RunnerEvent.PollFailed(error)))
+
+  private def advanceWhenDue(state: RunnerState[F, E], names: Set[String], now: FiniteDuration)(using F: Effect[F]): F[Unit] =
+    F.suspend {
+      if now.toNanos < state.nextAdvance.get() then F.unit
+      else
+        state.nextAdvance.set(now.toNanos + pollEvery.toNanos)
+        advance(state, names)
     }
 
   private def advance(state: RunnerState[F, E], names: Set[String])(using F: Effect[F]): F[Unit] =
